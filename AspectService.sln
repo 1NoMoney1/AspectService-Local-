@@ -19,6 +19,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AspectService.Domain", "Asp
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AspectService.Infrastructure", "AspectService.Infrastructure\AspectService.Infrastructure.csproj", "{83F3700B-780F-40CB-9F45-E702AFDCD006}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AspectService.Domain.Tests", "AspectService.Domain.Tests\AspectService.Domain.Tests.csproj", "{310E44BE-530F-42A4-BA2F-8FB568B08999}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -37,6 +39,10 @@ Global
 		{83F3700B-780F-40CB-9F45-E702AFDCD006}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{83F3700B-780F-40CB-9F45-E702AFDCD006}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{83F3700B-780F-40CB-9F45-E702AFDCD006}.Release|Any CPU.Build.0 = Release|Any CPU
+		{310E44BE-530F-42A4-BA2F-8FB568B08999}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{310E44BE-530F-42A4-BA2F-8FB568B08999}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{310E44BE-530F-42A4-BA2F-8FB568B08999}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{310E44BE-530F-42A4-BA2F-8FB568B08999}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -48,5 +54,6 @@ Global
 		{AD9A478E-A19D-4040-9D86-A52AADD802EB} = {3AF798C5-2915-4D2E-B37D-F08FBC6A7550}
 		{9FBF66BE-8C74-4E98-B749-DC6AA45286DA} = {E93707A1-8732-4A34-88D6-8CB70392B7CE}
 		{83F3700B-780F-40CB-9F45-E702AFDCD006} = {E93707A1-8732-4A34-88D6-8CB70392B7CE}
+		{310E44BE-530F-42A4-BA2F-8FB568B08999} = {41A2A4E0-D486-49C7-A5CF-C12DA4212D23}
 	EndGlobalSection
 EndGlobal
