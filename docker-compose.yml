@@ -1,0 +1,11 @@
+# Внешний брокер MQTT для разработки. Сервису при этом нужен параметр Mqtt:EmbeddedBroker=false.
+# Порт опубликован только на 127.0.0.1; чтобы подключить устройство из локальной сети,
+# замените "127.0.0.1:1883:1883" на "1883:1883".
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    ports:
+      - "127.0.0.1:1883:1883"
+    volumes:
+      - ./deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    restart: unless-stopped
