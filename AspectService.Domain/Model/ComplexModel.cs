@@ -9,8 +9,21 @@ namespace AspectService.Domain.Model;
 /// <remarks>Класс не потокобезопасен: синхронизацию обеспечивает вызывающий код.</remarks>
 public sealed class ComplexModel
 {
-    public ComplexModel(TwinObject parametric, QualimetricModel qualimetric)
+    private readonly List<ComplexModel> _subsystems;
+
+    /// <param name="subsystems">
+    /// Комплексные модели подсистем; их параметрические модели должны быть подсистемами
+    /// <paramref name="parametric"/> (<see cref="TwinObject.AddChild"/>).
+    /// </param>
+    public ComplexModel(TwinObject parametric, QualimetricModel qualimetric, IEnumerable<ComplexModel>? subsystems = null)
     {
+        _subsystems = subsystems?.ToList() ?? [];
+        if (_subsystems.Any(s => s.Parametric.Parent != parametric)
+            || _subsystems.Count != parametric.Children.Count)
+            throw new ArgumentException(
+                "Комплексные модели подсистем должны соответствовать подсистемам параметрической модели.",
+                nameof(subsystems));
+
         var unknown = qualimetric.Criteria.Keys
             .Where(id => !parametric.TryGetParameter(id, out _))
             .ToList();
@@ -31,8 +44,26 @@ public sealed class ComplexModel
     /// <summary>Квалиметрическая модель.</summary>
     public QualimetricModel Qualimetric { get; }
 
-    /// <summary>Квалиметрическая оценка текущего состояния.</summary>
-    public TwinQuality Evaluate() => Qualimetric.Evaluate(Parametric);
+    /// <summary>Комплексные модели подсистем.</summary>
+    public IReadOnlyList<ComplexModel> Subsystems => _subsystems;
+
+    /// <summary>
+    /// Квалиметрическая оценка текущего состояния: объект в целом оценивается по худшему
+    /// статусу среди своих параметров и подсистем.
+    /// </summary>
+    public TwinQuality Evaluate()
+    {
+        var own = Qualimetric.Evaluate(Parametric);
+        if (_subsystems.Count == 0)
+            return own;
+
+        var subsystems = _subsystems.Select(s => s.Evaluate()).ToList();
+        var statuses = subsystems.Select(s => s.Status);
+        if (own.Parameters.Count > 0)
+            statuses = statuses.Append(own.Status);
+
+        return own with { Status = statuses.Max(), Subsystems = subsystems };
+    }
 
     /// <summary>Задаёт или заменяет критерий оценки параметра.</summary>
     /// <exception cref="KeyNotFoundException">Параметр не найден.</exception>

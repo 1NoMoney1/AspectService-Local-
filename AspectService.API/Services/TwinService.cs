@@ -193,9 +193,13 @@ public sealed partial class TwinService
         return Locked(model, action);
     }
 
+    /// <summary>
+    /// Одна блокировка на всю иерархию: измерение подсистемы пересчитывает параметры родителя,
+    /// а оценка родителя читает состояние подсистем.
+    /// </summary>
     private T Locked<T>(ComplexModel model, Func<ComplexModel, T> action)
     {
-        lock (_locks.GetOrAdd(model.Id, _ => new object()))
+        lock (_locks.GetOrAdd(model.Parametric.Root.Id, _ => new object()))
             return action(model);
     }
 

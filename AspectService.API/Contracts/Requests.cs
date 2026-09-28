@@ -21,12 +21,14 @@ public sealed record CriterionRequest(
 public sealed record SimulatorFaultRequest([Required] PumpMotorFault? Fault);
 
 /// <summary>Состояние симулятора.</summary>
-/// <param name="DeviceId">Идентификатор устройства в топиках MQTT.</param>
+/// <param name="DeviceId">Идентификатор устройства; совпадает с идентификатором двойника.</param>
+/// <param name="Protocol">Протокол, по которому устройство передаёт данные.</param>
 /// <param name="Enabled">Работает ли симулятор.</param>
 /// <param name="Fault">Текущая неисправность.</param>
 /// <param name="AvailableFaults">Неисправности, которые можно внедрить.</param>
 public sealed record SimulatorResponse(
     string DeviceId,
+    string Protocol,
     bool Enabled,
     PumpMotorFault Fault,
     IReadOnlyList<PumpMotorFault> AvailableFaults);

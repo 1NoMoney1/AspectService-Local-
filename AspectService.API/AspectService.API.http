@@ -40,12 +40,16 @@ Content-Type: application/json
 ### Удалить критерий
 DELETE {{AspectService.API_HostAddress}}/api/twins/{{twin}}/parameters/voltage/criterion
 
-### Состояние симулятора
-GET {{AspectService.API_HostAddress}}/api/simulator
+### Насосная станция: параметры вычисляются по насосам pump-01 (MQTT) и pump-02 (Modbus TCP)
+GET {{AspectService.API_HostAddress}}/api/twins/station-01/quality
+Accept: application/json
+
+### Симуляторы
+GET {{AspectService.API_HostAddress}}/api/simulators
 Accept: application/json
 
 ### Внедрить неисправность: None, Overload, CoolingFailure, BearingWear, VoltageSensorFailure
-PUT {{AspectService.API_HostAddress}}/api/simulator/fault
+PUT {{AspectService.API_HostAddress}}/api/simulators/pump-02/fault
 Content-Type: application/json
 
 { "fault": "Overload" }

@@ -12,6 +12,9 @@ internal sealed class TwinDocument
 
     public string? Name { get; set; }
 
+    /// <summary>Идентификаторы двойников-подсистем (P_sub), описанных в других файлах.</summary>
+    public List<string>? Subsystems { get; set; }
+
     public List<AspectDocument>? Aspects { get; set; }
 }
 

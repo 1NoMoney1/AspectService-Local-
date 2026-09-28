@@ -43,6 +43,53 @@ public class FormulaTests
     }
 
     [Theory]
+    [InlineData("sum(sub.p)", 6)]
+    [InlineData("avg(sub.p)", 2)]
+    [InlineData("min(sub.p)", 1)]
+    [InlineData("max(sub.p)", 3)]
+    [InlineData("count(sub.p)", 3)]
+    [InlineData("max(sub.p) - min(sub.p) + min(4, 5)", 6)]
+    [InlineData("sum( sub.p ) / x", 3)]
+    public void SubsystemAggregates_UseValuesOfAllSubsystems(string text, double expected)
+    {
+        var formula = Formula.Parse(text);
+        string[] subsystems = ["a", "b", "c"];
+        var values = new Dictionary<string, double> { ["a/p"] = 1, ["b/p"] = 2, ["c/p"] = 3, ["x"] = 2 };
+
+        Assert.Equal(expected, formula.Evaluate(values, subsystems), 9);
+    }
+
+    [Fact]
+    public void Inputs_ExpandSubsystemVariables()
+    {
+        var formula = Formula.Parse("sum(sub.active_power) + max(sub.winding_temperature) * k");
+
+        Assert.Equal(new[] { "k" }, formula.Variables);
+        Assert.Equal(new[] { "active_power", "winding_temperature" }, formula.SubsystemVariables);
+        Assert.Equal(
+            new[] { "k", "pump-01/active_power", "pump-02/active_power", "pump-01/winding_temperature", "pump-02/winding_temperature" },
+            formula.Inputs(["pump-01", "pump-02"]));
+    }
+
+    [Fact]
+    public void Aggregates_OfNoSubsystems()
+    {
+        Assert.Equal(0, Formula.Parse("sum(sub.p)").Evaluate(NoVariables, []));
+        Assert.True(double.IsNaN(Formula.Parse("avg(sub.p)").Evaluate(NoVariables, [])));
+    }
+
+    [Theory]
+    [InlineData("sub.p")]
+    [InlineData("sqrt(sub.p)")]
+    [InlineData("sum(p)")]
+    [InlineData("sum(sub.)")]
+    [InlineData("sum(sub.p, sub.q)")]
+    public void SubsystemVariables_AreOnlyAllowedInAggregates(string text)
+    {
+        Assert.Throws<FormatException>(() => Formula.Parse(text));
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("2 +")]
     [InlineData("(1 + 2")]

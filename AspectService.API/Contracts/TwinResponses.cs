@@ -8,14 +8,27 @@ namespace AspectService.API.Contracts;
 /// <param name="Name">Название.</param>
 /// <param name="Status">Квалиметрическая оценка: худший статус среди параметров.</param>
 /// <param name="LastUpdate">Время последнего полученного значения.</param>
-public sealed record TwinSummaryResponse(string Id, string Name, QualityStatus Status, DateTimeOffset? LastUpdate);
+/// <param name="ParentId">Надсистема, в которую входит двойник.</param>
+/// <param name="Subsystems">Подсистемы двойника (P_sub).</param>
+public sealed record TwinSummaryResponse(
+    string Id,
+    string Name,
+    QualityStatus Status,
+    DateTimeOffset? LastUpdate,
+    string? ParentId,
+    IReadOnlyList<string> Subsystems);
 
 /// <summary>Двойник: аспекты и параметры с текущим состоянием.</summary>
+/// <param name="Status">Худший статус среди параметров и подсистем.</param>
+/// <param name="ParentId">Надсистема, в которую входит двойник.</param>
+/// <param name="Subsystems">Подсистемы двойника (P_sub).</param>
 public sealed record TwinResponse(
     string Id,
     string Name,
     QualityStatus Status,
     DateTimeOffset? LastUpdate,
+    string? ParentId,
+    IReadOnlyList<string> Subsystems,
     IReadOnlyList<AspectResponse> Aspects);
 
 /// <summary>Аспект P_A(i) и его параметры.</summary>
@@ -82,7 +95,16 @@ public sealed record ParameterQualityResponse(QualityStatus Status, string Reaso
 public sealed record CriterionResponse(double Warning, double Critical, ThresholdDirection Direction);
 
 /// <summary>Квалиметрическая оценка двойника.</summary>
-public sealed record TwinQualityResponse(string TwinId, QualityStatus Status, IReadOnlyList<ParameterQualitySummary> Parameters);
+/// <param name="Status">Худший статус среди параметров и подсистем.</param>
+/// <param name="Subsystems">Оценки подсистем.</param>
+public sealed record TwinQualityResponse(
+    string TwinId,
+    QualityStatus Status,
+    IReadOnlyList<ParameterQualitySummary> Parameters,
+    IReadOnlyList<SubsystemQualitySummary> Subsystems);
+
+/// <summary>Оценка подсистемы в сводке.</summary>
+public sealed record SubsystemQualitySummary(string TwinId, QualityStatus Status);
 
 /// <summary>Оценка одного параметра в сводке.</summary>
 public sealed record ParameterQualitySummary(string ParameterId, QualityStatus Status, double? Residual, string Reason);

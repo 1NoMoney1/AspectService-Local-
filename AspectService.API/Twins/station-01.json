@@ -1,0 +1,60 @@
+{
+  // Насосная станция: надсистема для двух насосов. Её параметры вычисляются оператором Eval
+  // по параметрам подсистем (P_sub), а экспертные значения задают, какими они должны быть.
+  "id": "station-01",
+  "name": "Насосная станция",
+  "subsystems": [ "pump-01", "pump-02" ],
+  "aspects": [
+    {
+      "id": "electrical",
+      "name": "Электрический",
+      "parameters": [
+        {
+          "id": "total_power",
+          "name": "Суммарная активная мощность",
+          "min": 0, "max": 80, "init": 0,
+          "dimension": "кВт",
+          "expert": 24.6,
+          "measure": "relative",
+          "eval": "sum(sub.active_power)",
+          "fixation": { "interval": "00:00:10", "deltaMin": 0.2 },
+          "quality": { "warning": 10, "critical": 20 }
+        }
+      ]
+    },
+    {
+      "id": "thermal",
+      "name": "Тепловой",
+      "parameters": [
+        {
+          "id": "max_winding_temperature",
+          "name": "Наибольшая температура обмоток",
+          "min": -40, "max": 155, "init": 20,
+          "dimension": "°C",
+          "expert": 80,
+          "measure": "absolute",
+          "eval": "max(sub.winding_temperature)",
+          "fixation": { "interval": "00:00:10", "deltaMin": 0.5 },
+          "quality": { "warning": 20, "critical": 40, "direction": "upper" }
+        }
+      ]
+    },
+    {
+      "id": "mechanical",
+      "name": "Механический",
+      "parameters": [
+        {
+          "id": "avg_vibration",
+          "name": "Средняя вибрация насосов",
+          "min": 0, "max": 20, "init": 0,
+          "dimension": "мм/с",
+          "expert": 1.8,
+          "measure": "absolute",
+          "eval": "avg(sub.vibration)",
+          "fixation": { "interval": "00:00:10", "deltaMin": 0.1 },
+          "quality": { "warning": 1.0, "critical": 2.7, "direction": "upper" }
+        }
+      ]
+    }
+  ]
+}

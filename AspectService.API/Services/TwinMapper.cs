@@ -10,7 +10,7 @@ namespace AspectService.API.Services;
 internal static class TwinMapper
 {
     public static TwinSummaryResponse ToSummary(ComplexModel model) =>
-        new(model.Id, model.Parametric.Name, model.Evaluate().Status, LastUpdate(model));
+        new(model.Id, model.Parametric.Name, model.Evaluate().Status, LastUpdate(model), model.Parametric.Parent?.Id, SubsystemIds(model));
 
     public static TwinResponse ToTwin(ComplexModel model)
     {
@@ -24,7 +24,8 @@ internal static class TwinMapper
                 aspect.Parameters.Select(p => ToParameter(model, aspect, p, byParameter[p.Id])).ToList()))
             .ToList();
 
-        return new TwinResponse(model.Id, model.Parametric.Name, quality.Status, LastUpdate(model), aspects);
+        return new TwinResponse(
+            model.Id, model.Parametric.Name, quality.Status, LastUpdate(model), model.Parametric.Parent?.Id, SubsystemIds(model), aspects);
     }
 
     public static ParameterResponse ToParameter(ComplexModel model, Parameter parameter)
@@ -39,7 +40,8 @@ internal static class TwinMapper
         return new TwinQualityResponse(
             quality.TwinId,
             quality.Status,
-            quality.Parameters.Select(p => new ParameterQualitySummary(p.ParameterId, p.Status, p.Residual, p.Reason)).ToList());
+            quality.Parameters.Select(p => new ParameterQualitySummary(p.ParameterId, p.Status, p.Residual, p.Reason)).ToList(),
+            quality.Subsystems.Select(s => new SubsystemQualitySummary(s.TwinId, s.Status)).ToList());
     }
 
     public static SampleResponse ToSample(ParameterSample sample) => new(sample.Timestamp, sample.Value);
@@ -83,6 +85,9 @@ internal static class TwinMapper
         RelativeMeasure => "relative",
         _ => measure.GetType().Name,
     };
+
+    private static IReadOnlyList<string> SubsystemIds(ComplexModel model) =>
+        model.Subsystems.Select(s => s.Id).ToList();
 
     private static DateTimeOffset? LastUpdate(ComplexModel model) =>
         model.Parametric.Parameters.Max(p => p.Temporal.LastTimestamp);

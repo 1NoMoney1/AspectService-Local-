@@ -10,7 +10,7 @@ namespace AspectService.Infrastructure.Simulation;
 /// Симулируемое устройство: с заданным периодом снимает показания с <see cref="PumpMotorModel"/>
 /// и публикует их в брокер MQTT, как это делал бы контроллер реального двигателя.
 /// </summary>
-public sealed class PumpMotorSimulator : BackgroundService
+public sealed class PumpMotorSimulator : BackgroundService, ISimulatedDevice
 {
     private readonly object _sync = new();
     private readonly SimulatorOptions _options;
@@ -33,6 +33,10 @@ public sealed class PumpMotorSimulator : BackgroundService
     }
 
     public string DeviceId => _options.DeviceId;
+
+    public string Protocol => "MQTT";
+
+    public bool Enabled => _options.Enabled;
 
     public PumpMotorFault Fault
     {

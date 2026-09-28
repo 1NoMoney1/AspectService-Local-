@@ -6,13 +6,21 @@ namespace AspectService.Domain.Model;
 /// <summary>
 /// Объект параметрической модели (цифровой двойник): P = ⋃ P_A(i).
 /// Все изменения значений параметров проходят через объект, чтобы после каждого нового
-/// измерения пересчитывались зависящие от него вторичные параметры.
+/// измерения пересчитывались зависящие от него вторичные параметры, в том числе
+/// у объектов-родителей (P⁽²⁾ = F_Eval(P⁽¹⁾, P_sub)).
 /// </summary>
-/// <remarks>Класс не потокобезопасен: синхронизацию обеспечивает вызывающий код.</remarks>
+/// <remarks>
+/// Класс не потокобезопасен: синхронизацию обеспечивает вызывающий код, причём одна блокировка
+/// должна охватывать всю иерархию, потому что изменение подсистемы меняет и родителя.
+/// </remarks>
 public sealed class TwinObject
 {
+    /// <summary>Разделитель в ссылке на параметр подсистемы: <c>pump-01/active_power</c>.</summary>
+    public const char SubsystemSeparator = '/';
+
     private readonly List<Aspect> _aspects = new();
     private readonly Dictionary<string, Parameter> _parameters = new();
+    private readonly List<TwinObject> _children = new();
 
     // Вторичные параметры в порядке добавления. Входы Eval должны быть добавлены раньше,
     // поэтому такой порядок одновременно является порядком вычисления и исключает циклы.
@@ -22,6 +30,8 @@ public sealed class TwinObject
     {
         if (string.IsNullOrWhiteSpace(id))
             throw new ArgumentException("Идентификатор объекта не задан.", nameof(id));
+        if (id.Contains(SubsystemSeparator))
+            throw new ArgumentException($"Идентификатор объекта «{id}» не может содержать «{SubsystemSeparator}».", nameof(id));
 
         Id = id;
         Name = name;
@@ -34,6 +44,34 @@ public sealed class TwinObject
     public IReadOnlyList<Aspect> Aspects => _aspects;
 
     public IEnumerable<Parameter> Parameters => _aspects.SelectMany(a => a.Parameters);
+
+    /// <summary>Объект-родитель (надсистема); <c>null</c> для корня иерархии.</summary>
+    public TwinObject? Parent { get; private set; }
+
+    /// <summary>Подсистемы (дочерние объекты).</summary>
+    public IReadOnlyList<TwinObject> Children => _children;
+
+    /// <summary>Корень иерархии, в которую входит объект.</summary>
+    public TwinObject Root => Parent?.Root ?? this;
+
+    /// <summary>
+    /// Добавляет подсистему. Подсистемы добавляются до параметров, которые на них ссылаются.
+    /// </summary>
+    public void AddChild(TwinObject child)
+    {
+        if (child.Parent is not null)
+            throw new ArgumentException($"Объект «{child.Id}» уже входит в «{child.Parent.Id}».", nameof(child));
+        for (var ancestor = this; ancestor is not null; ancestor = ancestor.Parent)
+        {
+            if (ancestor == child)
+                throw new ArgumentException($"Объект «{child.Id}» не может быть подсистемой самого себя.", nameof(child));
+        }
+        if (_children.Any(c => c.Id == child.Id))
+            throw new ArgumentException($"Подсистема «{child.Id}» уже добавлена.", nameof(child));
+
+        _children.Add(child);
+        child.Parent = this;
+    }
 
     public Aspect AddAspect(string id, string name)
     {
@@ -56,14 +94,16 @@ public sealed class TwinObject
             ?? throw new KeyNotFoundException($"Аспект «{aspectId}» не найден.");
         if (_parameters.ContainsKey(parameter.Id))
             throw new ArgumentException($"Параметр «{parameter.Id}» уже существует.", nameof(parameter));
+        if (parameter.Id.Contains(SubsystemSeparator))
+            throw new ArgumentException($"Идентификатор параметра «{parameter.Id}» не может содержать «{SubsystemSeparator}».", nameof(parameter));
 
         if (parameter.Coupling.Operator is EvalCoupling eval)
         {
-            var missing = eval.Inputs.Where(input => !_parameters.ContainsKey(input)).ToList();
+            var missing = eval.Inputs.Where(input => FindInput(input) is null).ToList();
             if (missing.Count > 0)
                 throw new ArgumentException(
                     $"Входные параметры Eval для «{parameter.Id}» не найдены: {string.Join(", ", missing)}. " +
-                    "Входные параметры должны быть добавлены раньше вычисляемого.",
+                    "Входные параметры и подсистемы должны быть добавлены раньше вычисляемого параметра.",
                     nameof(parameter));
         }
 
@@ -103,7 +143,7 @@ public sealed class TwinObject
         if (!Accept(parameter, value, timestamp))
             return false;
 
-        EvaluateSecondary(parameterId, timestamp);
+        Propagate([parameterId], timestamp);
         return true;
     }
 
@@ -154,12 +194,25 @@ public sealed class TwinObject
     }
 
     /// <summary>
-    /// Оператор Eval: пересчитывает вторичные параметры, которые прямо или через другие
-    /// вторичные параметры зависят от изменившегося параметра.
+    /// Пересчитывает вторичные параметры объекта, зависящие от изменившихся, и передаёт
+    /// изменения родителю, у которого могут быть параметры, вычисляемые по подсистемам.
     /// </summary>
-    private void EvaluateSecondary(string changedId, DateTimeOffset timestamp)
+    /// <param name="changed">Изменившиеся параметры: свои (<c>current</c>) или подсистем (<c>pump-01/current</c>).</param>
+    private void Propagate(IEnumerable<string> changed, DateTimeOffset timestamp)
     {
-        var changed = new HashSet<string> { changedId };
+        var changedHere = EvaluateSecondary(changed, timestamp);
+        Parent?.Propagate(changedHere.Select(id => $"{Id}{SubsystemSeparator}{id}"), timestamp);
+    }
+
+    /// <summary>
+    /// Оператор Eval: пересчитывает вторичные параметры, которые прямо или через другие
+    /// вторичные параметры зависят от изменившихся.
+    /// </summary>
+    /// <returns>Свои параметры, значение которых изменилось, включая исходные.</returns>
+    private List<string> EvaluateSecondary(IEnumerable<string> changedInputs, DateTimeOffset timestamp)
+    {
+        var changed = new HashSet<string>(changedInputs);
+        var changedHere = changed.Where(id => !id.Contains(SubsystemSeparator)).ToList();
 
         foreach (var parameter in _secondary)
         {
@@ -170,7 +223,7 @@ public sealed class TwinObject
             var inputs = new Dictionary<string, double>();
             foreach (var input in eval.Inputs)
             {
-                if (_parameters[input].Coupling.MeasuredValue is not { } value)
+                if (FindInput(input)!.Coupling.MeasuredValue is not { } value)
                     break;
                 inputs[input] = value;
             }
@@ -186,7 +239,26 @@ public sealed class TwinObject
             // «уходить в прошлое» относительно уже вычисленных значений.
             var at = parameter.Temporal.LastTimestamp is { } last && last > timestamp ? last : timestamp;
             if (Accept(parameter, result, at))
+            {
                 changed.Add(parameter.Id);
+                changedHere.Add(parameter.Id);
+            }
         }
+
+        return changedHere;
+    }
+
+    /// <summary>Параметр по ссылке входа Eval: свой (<c>current</c>) или подсистемы (<c>pump-01/current</c>).</summary>
+    private Parameter? FindInput(string reference)
+    {
+        var separator = reference.IndexOf(SubsystemSeparator);
+        if (separator < 0)
+            return _parameters.GetValueOrDefault(reference);
+
+        var childId = reference[..separator];
+        var parameterId = reference[(separator + 1)..];
+        return _children.FirstOrDefault(c => c.Id == childId) is { } child && child.TryGetParameter(parameterId, out var parameter)
+            ? parameter
+            : null;
     }
 }

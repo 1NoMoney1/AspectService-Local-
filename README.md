@@ -29,8 +29,8 @@ P = ⟨ P_Core, P_C, P_t ⟩
 дочерних подсистем. Над параметрической моделью стоит квалиметрическая: она оценивает
 каждый параметр по невязке как *норма*, *предупреждение* или *критично*.
 
-В качестве устройства взят двигатель насосного агрегата. Данные поступают от
-симулятора по протоколу MQTT. Подробное соответствие формул статьи классам и
+В качестве объекта взята насосная станция из двух двигателей насосов. Первый насос передаёт
+данные по MQTT, второй опрашивается по Modbus TCP; параметры станции вычисляются по насосам. Подробное соответствие формул статьи классам и
 параметры двигателя описаны в [docs/model.md](docs/model.md).
 
 ## Архитектура
@@ -54,12 +54,13 @@ AspectService.API.Tests             тесты REST API на запущенно�
 | `AspectService.Domain/Abstractions` | интерфейсы `ITwinRepository`, `IDeviceAdapter` |
 | `AspectService.Infrastructure/Configuration` | загрузка двойника из JSON, разбор формул Eval |
 | `AspectService.Infrastructure/Mqtt` | адаптер MQTT, схема топиков, встроенный брокер |
-| `AspectService.Infrastructure/Simulation` | модель двигателя и симулятор, публикующий показания в MQTT |
+| `AspectService.Infrastructure/Modbus` | протокол Modbus TCP: сервер, клиент, адаптер |
+| `AspectService.Infrastructure/Simulation` | модель двигателя и симуляторы: MQTT (`pump-01`) и Modbus TCP (`pump-02`) |
 | `AspectService.Infrastructure/Persistence` | хранилище двойников в памяти, история параметров в SQLite |
 | `AspectService.API/Controllers` | REST-эндпоинты: двойники, параметры, симулятор |
 | `AspectService.API/Services` | `TwinService` (доступ к двойникам под блокировкой), `TwinIngestionService` (приём измерений), `TwinHistoryService` (сохранение и восстановление истории) |
 | `AspectService.API/Contracts` | запросы и ответы API |
-| `AspectService.API/Twins` | описания двойников (`pump-01.json`) |
+| `AspectService.API/Twins` | описания двойников: `pump-01.json`, `pump-02.json`, `station-01.json` |
 
 `Domain` ни от чего не зависит. `Infrastructure` реализует интерфейсы домена.
 `API` связывает всё вместе и публикует REST-эндпоинты.
@@ -67,11 +68,12 @@ AspectService.API.Tests             тесты REST API на запущенно�
 Поток данных:
 
 ```
-PumpMotorSimulator ──MQTT──▶ брокер ──MQTT──▶ MqttDeviceAdapter ──▶ TwinIngestionService
+PumpMotorSimulator (pump-01) ──MQTT──▶ брокер ──▶ MqttDeviceAdapter ───┐
+ModbusPumpSimulator (pump-02) ◀──Modbus TCP── ModbusDeviceAdapter ───────┴─▶ TwinIngestionService
                                                                           │
                                                                      TwinService
                                                                           │
-                     vm → фиксация в историю (P_t) → Δ → Eval → квалиметрия
+          vm → фиксация в историю (P_t) → Δ → Eval → Eval станции по P_sub → квалиметрия
                                                                           │
                                                                REST API / Swagger
 ```
@@ -83,7 +85,7 @@ PumpMotorSimulator ──MQTT──▶ брокер ──MQTT──▶ MqttDevi
 - [x] **Шаг 3.** Infrastructure: интерфейсы-«порты» в Domain, хранилище в памяти, симулятор двигателя с внедрением неисправностей, MQTT-адаптер, встроенный брокер, описание двойника в `Twins/pump-01.json`, `docker-compose.yml` с Mosquitto.
 - [x] **Шаг 4.** API: сервис приёма измерений, контроллеры (в том числе значение параметра на заданный момент), подключение инфраструктуры в `Program.cs`, удаление шаблонного `WeatherForecast`.
 - [x] **Шаг 5.** Хранение истории в SQLite: история и состояние двойника восстанавливаются после перезапуска, в памяти держится только недавнее окно.
-- [ ] **Шаг 6.** Развитие: второй протокол (OPC UA или Modbus), дочерние подсистемы, `Eval` по `P_sub`.
+- [x] **Шаг 6.** Второй протокол (Modbus TCP), насосная станция с подсистемами `pump-01` и `pump-02`, `Eval` по `P_sub` (`sum`, `avg`, `min`, `max`, `count`), оценка станции с учётом подсистем.
 
 ## Запуск
 
@@ -96,8 +98,8 @@ dotnet run --project AspectService.API --launch-profile http
 ```
 
 Swagger UI откроется по адресу <http://localhost:5266/swagger>. В режиме Development
-сервис сам запускает встроенный брокер MQTT и симулятор двигателя, так что через секунду
-после старта у двойника `pump-01` появляются данные. Примеры запросов есть
+сервис сам запускает встроенный брокер MQTT и оба симулятора, так что через секунду
+после старта у `pump-01`, `pump-02` и станции `station-01` появляются данные. Примеры запросов есть
 в `AspectService.API/AspectService.API.http`.
 
 ### Эндпоинты
@@ -113,8 +115,8 @@ Swagger UI откроется по адресу <http://localhost:5266/swagger>.
 | `PUT .../parameters/{parameterId}/expert` | задать экспертное значение ve |
 | `PUT .../parameters/{parameterId}/criterion` | задать пороги оценки |
 | `DELETE .../parameters/{parameterId}/criterion` | удалить критерий |
-| `GET /api/simulator` | состояние симулятора |
-| `PUT /api/simulator/fault` | внедрить неисправность |
+| `GET /api/simulators` | симуляторы и их протоколы |
+| `PUT /api/simulators/{deviceId}/fault` | внедрить неисправность в устройство |
 
 Ошибки возвращаются в формате ProblemDetails: 404, если двойник или параметр не найден,
 400, если запрос нарушает ограничения модели (например, ve вне `[vmin; vmax]`).
@@ -122,12 +124,13 @@ Swagger UI откроется по адресу <http://localhost:5266/swagger>.
 ### Демонстрация
 
 1. Запустить сервис и открыть Swagger.
-2. `GET /api/twins/pump-01/quality` - все параметры в норме.
-3. `PUT /api/simulator/fault` с телом `{ "fault": "Overload" }` - через секунду ток и мощность
-   становятся Critical, а за несколько минут обмотка нагревается до Warning.
-4. `PUT /api/simulator/fault` с телом `{ "fault": "None" }` - ток возвращается в норму,
+2. `GET /api/twins/station-01/quality` - станция и оба насоса в норме.
+3. `PUT /api/simulators/pump-02/fault` с телом `{ "fault": "Overload" }` - через секунду ток
+   и мощность второго насоса становятся Critical, суммарная мощность станции - Warning,
+   станция в целом - Critical; за несколько минут обмотка нагревается до Warning.
+4. `PUT /api/simulators/pump-02/fault` с телом `{ "fault": "None" }` - ток возвращается в норму,
    температура снижается постепенно.
-5. `GET /api/twins/pump-01/parameters/winding_temperature/history` - история нагрева.
+5. `GET /api/twins/pump-02/parameters/winding_temperature/history` - история нагрева.
 
 ### Брокер MQTT
 
@@ -157,6 +160,8 @@ Swagger UI откроется по адресу <http://localhost:5266/swagger>.
 | `Simulator:Enabled` | `true` | выключается, если данные публикует реальное устройство |
 | `Simulator:Interval` | `00:00:01` | период опроса датчиков |
 | `Simulator:Seed` | - | начальное значение генератора шума для воспроизводимых запусков |
+| `ModbusSimulator:Enabled`, `ModbusSimulator:Port` | `true`, `5020` | симулятор `pump-02` с сервером Modbus TCP |
+| `Modbus:Devices` | `pump-02` на `127.0.0.1:5020` | опрашиваемые устройства и карты их регистров |
 | `Twins:Directory` | `Twins` | каталог с описаниями двойников |
 | `History:Enabled` | `true` | сохранять историю в SQLite |
 | `History:DatabasePath` | `data/history.db` | файл базы (относительно каталога проекта API) |
@@ -177,7 +182,7 @@ Swagger UI откроется по адресу <http://localhost:5266/swagger>.
 SELECT * FROM samples_readable WHERE parameter_id = 'winding_temperature' ORDER BY time;
 ```
 
-Симулятор умеет внедрять неисправности: перегрузка, отказ охлаждения, износ подшипника,
+Симуляторы умеют внедрять неисправности: перегрузка, отказ охлаждения, износ подшипника,
 отказ датчика напряжения. Их влияние на оценку описано в [docs/model.md](docs/model.md#6-симулятор-двигателя).
 
 ## Работа с репозиторием

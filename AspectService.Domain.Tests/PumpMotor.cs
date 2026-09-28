@@ -14,9 +14,9 @@ internal static class PumpMotor
 
     private static readonly TimeSpan Timer = TimeSpan.FromSeconds(10);
 
-    public static TwinObject CreateTwin()
+    public static TwinObject CreateTwin(string id = "pump-01")
     {
-        var twin = new TwinObject("pump-01", "Двигатель насосного агрегата");
+        var twin = new TwinObject(id, "Двигатель насосного агрегата");
         twin.AddAspect("electrical", "Электрический");
         twin.AddAspect("thermal", "Тепловой");
         twin.AddAspect("mechanical", "Механический");

@@ -12,7 +12,8 @@ namespace AspectService.API.Tests;
 
 /// <summary>
 /// Экземпляр API со встроенным брокером MQTT на свободном порту, ускоренным симулятором
-/// (показания каждые 50 мс) и отдельной базой истории во временном каталоге. У каждого теста
+/// (показания каждые 50 мс), симулятором Modbus TCP на свободном порту и отдельной базой истории
+/// во временном каталоге. У каждого теста
 /// свой экземпляр, поэтому тесты не влияют друг на друга.
 /// </summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>
@@ -25,6 +26,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(20);
 
     private readonly int _mqttPort = FreeTcpPort();
+    private readonly int _modbusPort = FreeTcpPort();
     private readonly bool _ownsDatabase;
     private readonly IReadOnlyDictionary<string, string?> _settings;
 
@@ -66,6 +68,12 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             ["Mqtt:ReconnectDelay"] = "00:00:00.100",
             ["Simulator:Interval"] = "00:00:00.050",
             ["Simulator:Seed"] = "1",
+            ["ModbusSimulator:Port"] = _modbusPort.ToString(),
+            ["ModbusSimulator:Interval"] = "00:00:00.050",
+            ["ModbusSimulator:Seed"] = "2",
+            ["Modbus:Devices:0:Port"] = _modbusPort.ToString(),
+            ["Modbus:Devices:0:PollInterval"] = "00:00:00.050",
+            ["Modbus:Devices:0:ReconnectDelay"] = "00:00:00.100",
             ["History:DatabasePath"] = DatabasePath,
             ["History:FlushInterval"] = "00:00:00.200",
         };

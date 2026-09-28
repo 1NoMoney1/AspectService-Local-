@@ -53,9 +53,77 @@ public class TwinDocumentLoaderTests
     }
 
     [Fact]
-    public void LoadDirectory_LoadsAllFiles()
+    public void LoadDirectory_BuildsStationWithPumps()
     {
-        Assert.Contains(TwinDocumentLoader.LoadDirectory(TwinsDirectory), m => m.Id == "pump-01");
+        var models = TwinDocumentLoader.LoadDirectory(TwinsDirectory);
+
+        Assert.Equal(new[] { "pump-01", "pump-02", "station-01" }, models.Select(m => m.Id));
+        var station = models.Single(m => m.Id == "station-01");
+        Assert.Equal(new[] { "pump-01", "pump-02" }, station.Subsystems.Select(s => s.Id));
+        Assert.All(station.Subsystems, pump => Assert.Same(station.Parametric, pump.Parametric.Parent));
+
+        var total = (EvalCoupling)station.Parametric.GetParameter("total_power").Coupling.Operator;
+        Assert.Equal(new[] { "pump-01/active_power", "pump-02/active_power" }, total.Inputs);
+    }
+
+    [Fact]
+    public void Station_ComputesParametersFromPumps()
+    {
+        var models = TwinDocumentLoader.LoadDirectory(TwinsDirectory).ToDictionary(m => m.Id);
+        foreach (var pump in new[] { "pump-01", "pump-02" })
+        {
+            var twin = models[pump].Parametric;
+            twin.ApplyReading("voltage", 380, T0);
+            twin.ApplyReading("current", 22, T0);
+            twin.ApplyReading("power_factor", 0.85, T0);
+            twin.ApplyReading("winding_temperature", pump == "pump-01" ? 80 : 90, T0);
+            twin.ApplyReading("speed", 1460, T0);
+            twin.ApplyReading("vibration", pump == "pump-01" ? 1.8 : 2.2, T0);
+        }
+
+        var station = models["station-01"];
+        Assert.Equal(24.6, station.Parametric.GetParameter("total_power").Coupling.MeasuredValue!.Value, 1);
+        Assert.Equal(90, station.Parametric.GetParameter("max_winding_temperature").Coupling.MeasuredValue);
+        Assert.Equal(2.0, station.Parametric.GetParameter("avg_vibration").Coupling.MeasuredValue!.Value, 9);
+        Assert.Equal(QualityStatus.Normal, station.Evaluate().Status);
+    }
+
+    [Theory]
+    [InlineData("""{ "id": "s", "subsystems": [ "missing" ] }""", "подсистема «missing» не описана")]
+    [InlineData("""{ "id": "s", "subsystems": [ "s" ] }""", "циклическая ссылка")]
+    [InlineData("""{ "id": "s", "subsystems": [ "p", "p" ] }""", "указана дважды")]
+    [InlineData("""{ "id": "s", "aspects": [ { "id": "a", "parameters": [ { "id": "t", "min": 0, "max": 1, "measure": "absolute", "eval": "sum(sub.x)", "fixation": { "deltaMin": 0.1 } } ] } ] }""",
+        "нет подсистем")]
+    [InlineData("""{ "id": "s", "subsystems": [ "p" ], "aspects": [ { "id": "a", "parameters": [ { "id": "t", "min": 0, "max": 1, "measure": "absolute", "eval": "sum(sub.missing)", "fixation": { "deltaMin": 0.1 } } ] } ] }""",
+        "p/missing")]
+    public void LoadAll_ReportsHierarchyErrors(string station, string expected)
+    {
+        var error = Assert.Throws<TwinConfigurationException>(() => TwinDocumentLoader.LoadAll(
+        [
+            ("p.json", """{ "id": "p" }"""),
+            ("s.json", station),
+        ]));
+
+        Assert.Contains(expected, error.Message);
+    }
+
+    [Fact]
+    public void LoadAll_RejectsSubsystemWithTwoParents()
+    {
+        var error = Assert.Throws<TwinConfigurationException>(() => TwinDocumentLoader.LoadAll(
+        [
+            ("p.json", """{ "id": "p" }"""),
+            ("a.json", """{ "id": "a", "subsystems": [ "p" ] }"""),
+            ("b.json", """{ "id": "b", "subsystems": [ "p" ] }"""),
+        ]));
+
+        Assert.Contains("уже входит", error.Message);
+    }
+
+    [Fact]
+    public void Load_RejectsSubsystemsWithoutTheirDescriptions()
+    {
+        Assert.Throws<TwinConfigurationException>(() => TwinDocumentLoader.Load("""{ "id": "s", "subsystems": [ "p" ] }"""));
     }
 
     [Fact]

@@ -5,5 +5,11 @@ namespace AspectService.Domain.Model.Qualimetry;
 /// <param name="Reason">Пояснение, по какому правилу получен статус.</param>
 public sealed record ParameterQuality(string ParameterId, QualityStatus Status, double? Residual, string Reason);
 
-/// <summary>Оценка объекта: худший статус среди параметров и оценки каждого параметра.</summary>
-public sealed record TwinQuality(string TwinId, QualityStatus Status, IReadOnlyList<ParameterQuality> Parameters);
+/// <summary>
+/// Оценка объекта: худший статус среди его параметров и подсистем, оценки каждого параметра
+/// и каждой подсистемы.
+/// </summary>
+public sealed record TwinQuality(string TwinId, QualityStatus Status, IReadOnlyList<ParameterQuality> Parameters)
+{
+    public IReadOnlyList<TwinQuality> Subsystems { get; init; } = [];
+}

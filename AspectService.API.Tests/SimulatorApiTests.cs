@@ -8,38 +8,50 @@ namespace AspectService.API.Tests;
 
 public class SimulatorApiTests
 {
-    private const string Quality = "/api/twins/pump-01/quality";
-
     [Fact]
-    public async Task Fault_IsVisibleInQualityAndCanBeCleared()
+    public async Task Simulators_AreListedWithProtocols()
     {
         await using var api = new ApiFactory();
-        await TwinsApiTests.WaitForAllMeasuredAsync(api);
 
-        var state = await api.GetAsync<SimulatorResponse>("/api/simulator");
-        Assert.Equal(("pump-01", true, PumpMotorFault.None), (state.DeviceId, state.Enabled, state.Fault));
-        Assert.Equal(Enum.GetValues<PumpMotorFault>(), state.AvailableFaults);
+        var simulators = await api.GetAsync<List<SimulatorResponse>>("/api/simulators");
 
-        var response = await api.PutAsync("/api/simulator/fault", new { fault = "VoltageSensorFailure" });
+        Assert.Equal(
+            new[] { ("pump-01", "MQTT"), ("pump-02", "Modbus TCP") },
+            simulators.Select(s => (s.DeviceId, s.Protocol)));
+        Assert.All(simulators, s => Assert.Equal((true, PumpMotorFault.None), (s.Enabled, s.Fault)));
+        Assert.Equal(Enum.GetValues<PumpMotorFault>(), simulators[0].AvailableFaults);
+    }
+
+    [Theory]
+    [InlineData("pump-01")]
+    [InlineData("pump-02")]
+    public async Task Fault_IsVisibleInQualityAndCanBeCleared(string deviceId)
+    {
+        await using var api = new ApiFactory();
+        var quality = $"/api/twins/{deviceId}/quality";
+        await api.WaitForAsync<TwinQualityResponse>(quality, q => q.Status == QualityStatus.Normal, "данные в норме");
+
+        var response = await api.PutAsync($"/api/simulators/{deviceId}/fault", new { fault = "VoltageSensorFailure" });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(PumpMotorFault.VoltageSensorFailure, (await response.Content.ReadFromJsonAsync<SimulatorResponse>(ApiFactory.Json))!.Fault);
 
-        var failed = await api.WaitForAsync<TwinQualityResponse>(Quality, q => Voltage(q).Status == QualityStatus.Critical, "отказ датчика напряжения");
-        Assert.Equal(QualityStatus.Critical, failed.Status);
+        var failed = await api.WaitForAsync<TwinQualityResponse>(quality, q => Voltage(q).Status == QualityStatus.Critical, "отказ датчика напряжения");
         Assert.Contains("вне области определения", Voltage(failed).Reason);
 
-        await api.PutAsync("/api/simulator/fault", new { fault = "None" });
-        await api.WaitForAsync<TwinQualityResponse>(Quality, q => q.Status == QualityStatus.Normal, "возврат в норму");
+        await api.PutAsync($"/api/simulators/{deviceId}/fault", new { fault = "None" });
+        await api.WaitForAsync<TwinQualityResponse>(quality, q => q.Status == QualityStatus.Normal, "возврат в норму");
     }
 
     [Fact]
-    public async Task UnknownFault_IsRejected()
+    public async Task UnknownFaultOrDevice_IsRejected()
     {
         await using var api = new ApiFactory();
 
-        var response = await api.PutAsync("/api/simulator/fault", new { fault = "Explosion" });
+        var badFault = await api.PutAsync("/api/simulators/pump-01/fault", new { fault = "Explosion" });
+        Assert.Equal(HttpStatusCode.BadRequest, badFault.StatusCode);
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var badDevice = await api.PutAsync("/api/simulators/pump-99/fault", new { fault = "None" });
+        Assert.Equal(HttpStatusCode.NotFound, badDevice.StatusCode);
     }
 
     private static ParameterQualitySummary Voltage(TwinQualityResponse quality) =>

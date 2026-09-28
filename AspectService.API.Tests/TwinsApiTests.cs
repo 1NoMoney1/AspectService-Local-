@@ -31,14 +31,16 @@ public class TwinsApiTests
     }
 
     [Fact]
-    public async Task GetTwins_ListsPumpMotor()
+    public async Task GetTwins_ListsStationAndPumps()
     {
         await using var api = new ApiFactory();
 
         var twins = await api.GetAsync<List<TwinSummaryResponse>>("/api/twins");
 
-        var pump = Assert.Single(twins);
-        Assert.Equal(("pump-01", "Двигатель насосного агрегата"), (pump.Id, pump.Name));
+        Assert.Equal(new[] { "pump-01", "pump-02", "station-01" }, twins.Select(t => t.Id));
+        var pump = twins[0];
+        Assert.Equal(("Двигатель насосного агрегата №1", "station-01"), (pump.Name, pump.ParentId));
+        Assert.Equal(new[] { "pump-01", "pump-02" }, twins[2].Subsystems);
     }
 
     [Fact]
@@ -111,7 +113,7 @@ public class TwinsApiTests
         var swagger = await api.CreateClient().GetStringAsync("/swagger/v1/swagger.json");
 
         Assert.Contains("/api/twins/{twinId}/parameters/{parameterId}/value", swagger);
-        Assert.Contains("/api/simulator/fault", swagger);
+        Assert.Contains("/api/simulators/{deviceId}/fault", swagger);
         Assert.Contains("Квалиметрическая оценка двойника", swagger);
     }
 

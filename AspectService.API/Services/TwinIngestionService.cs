@@ -1,28 +1,30 @@
+using System.Collections.Concurrent;
 using AspectService.Domain.Abstractions;
 
 namespace AspectService.API.Services;
 
 /// <summary>
-/// Приём измерений: получает поток от адаптера протокола и применяет его к двойникам.
-/// Раз в секунду запускает таймер фиксации, чтобы история пополнялась и при молчании датчиков.
+/// Приём измерений: получает потоки от всех адаптеров протоколов (MQTT, Modbus TCP) и применяет
+/// их к двойникам. Раз в секунду запускает таймер фиксации, чтобы история пополнялась
+/// и при молчании датчиков.
 /// </summary>
 public sealed class TwinIngestionService : BackgroundService
 {
     private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(1);
 
-    private readonly IDeviceAdapter _adapter;
+    private readonly IReadOnlyList<IDeviceAdapter> _adapters;
     private readonly TwinService _twins;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<TwinIngestionService> _logger;
-    private readonly HashSet<string> _reported = new();
+    private readonly ConcurrentDictionary<string, bool> _reported = new();
 
     public TwinIngestionService(
-        IDeviceAdapter adapter,
+        IEnumerable<IDeviceAdapter> adapters,
         TwinService twins,
         TimeProvider timeProvider,
         ILogger<TwinIngestionService> logger)
     {
-        _adapter = adapter;
+        _adapters = adapters.ToList();
         _twins = twins;
         _timeProvider = timeProvider;
         _logger = logger;
@@ -30,19 +32,23 @@ public sealed class TwinIngestionService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _logger.LogInformation("Приём измерений по протоколу {Protocol}", _adapter.Protocol);
-        var fixationTimer = RunFixationTimerAsync(stoppingToken);
+        _logger.LogInformation("Приём измерений по протоколам: {Protocols}", string.Join(", ", _adapters.Select(a => a.Protocol)));
 
+        await Task.WhenAll(_adapters
+            .Select(adapter => ConsumeAsync(adapter, stoppingToken))
+            .Append(RunFixationTimerAsync(stoppingToken)));
+    }
+
+    private async Task ConsumeAsync(IDeviceAdapter adapter, CancellationToken stoppingToken)
+    {
         try
         {
-            await foreach (var reading in _adapter.ReadAllAsync(stoppingToken))
+            await foreach (var reading in adapter.ReadAllAsync(stoppingToken))
                 Report(reading, _twins.Apply(reading));
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
         }
-
-        await fixationTimer;
     }
 
     private async Task RunFixationTimerAsync(CancellationToken stoppingToken)
@@ -65,7 +71,7 @@ public sealed class TwinIngestionService : BackgroundService
 
         // Та же проблема повторяется с каждым сообщением, поэтому в журнал она пишется один раз.
         var key = $"{reading.DeviceId}/{reading.AspectId}/{reading.ParameterId}/{outcome}";
-        if (_reported.Add(key))
+        if (_reported.TryAdd(key, true))
             _logger.LogWarning(
                 "Измерение {DeviceId}/{AspectId}/{ParameterId} не принято: {Outcome}",
                 reading.DeviceId, reading.AspectId, reading.ParameterId, outcome);

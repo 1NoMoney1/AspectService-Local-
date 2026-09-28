@@ -1,5 +1,6 @@
 using AspectService.Domain.Abstractions;
 using AspectService.Infrastructure.Configuration;
+using AspectService.Infrastructure.Modbus;
 using AspectService.Infrastructure.Mqtt;
 using AspectService.Infrastructure.Persistence;
 using AspectService.Infrastructure.Simulation;
@@ -14,8 +15,8 @@ namespace AspectService.Infrastructure;
 public static class DependencyInjection
 {
     /// <summary>
-    /// Регистрирует хранилище двойников, хранилище истории SQLite, адаптер MQTT, встроенный брокер
-    /// и симулятор двигателя.
+    /// Регистрирует хранилище двойников, хранилище истории SQLite, адаптеры MQTT и Modbus TCP,
+    /// встроенный брокер MQTT и симуляторы двигателей.
     /// </summary>
     public static IServiceCollection AddAspectInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
@@ -23,6 +24,8 @@ public static class DependencyInjection
         services.Configure<SimulatorOptions>(configuration.GetSection(SimulatorOptions.Section));
         services.Configure<TwinsOptions>(configuration.GetSection(TwinsOptions.Section));
         services.Configure<HistoryOptions>(configuration.GetSection(HistoryOptions.Section));
+        services.Configure<ModbusOptions>(configuration.GetSection(ModbusOptions.Section));
+        services.Configure<ModbusSimulatorOptions>(configuration.GetSection(ModbusSimulatorOptions.Section));
         services.TryAddSingleton(TimeProvider.System);
 
         services.AddSingleton<ITwinRepository>(provider =>
@@ -42,11 +45,16 @@ public static class DependencyInjection
             provider.GetRequiredService<IHostEnvironment>()));
 
         services.AddSingleton<IDeviceAdapter, MqttDeviceAdapter>();
+        services.AddSingleton<IDeviceAdapter, ModbusDeviceAdapter>();
 
         // Брокер регистрируется первым, чтобы запуститься раньше симулятора.
         services.AddHostedService<EmbeddedMqttBroker>();
         services.AddSingleton<PumpMotorSimulator>();
         services.AddHostedService(provider => provider.GetRequiredService<PumpMotorSimulator>());
+        services.AddSingleton<ISimulatedDevice>(provider => provider.GetRequiredService<PumpMotorSimulator>());
+        services.AddSingleton<ModbusPumpSimulator>();
+        services.AddHostedService(provider => provider.GetRequiredService<ModbusPumpSimulator>());
+        services.AddSingleton<ISimulatedDevice>(provider => provider.GetRequiredService<ModbusPumpSimulator>());
 
         return services;
     }

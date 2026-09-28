@@ -30,12 +30,13 @@ public class MqttEndToEndTests
             ["Mqtt:ReconnectDelay"] = "00:00:00.100",
             ["Simulator:Interval"] = "00:00:00.050",
             ["Simulator:Seed"] = "1",
+            ["ModbusSimulator:Enabled"] = "false",
         });
         await host.StartAsync();
         using var timeout = new CancellationTokenSource(Timeout);
 
         var model = host.Services.GetRequiredService<ITwinRepository>().Find("pump-01")!;
-        var adapter = host.Services.GetRequiredService<IDeviceAdapter>();
+        var adapter = host.Services.GetServices<IDeviceAdapter>().OfType<MqttDeviceAdapter>().Single();
         var received = new HashSet<string>();
 
         await foreach (var reading in adapter.ReadAllAsync(timeout.Token))

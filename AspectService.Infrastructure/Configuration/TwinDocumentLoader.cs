@@ -19,23 +19,84 @@ public static class TwinDocumentLoader
         Converters = { new JsonStringEnumConverter() },
     };
 
-    /// <summary>Загружает все файлы <c>*.json</c> из каталога в порядке имён.</summary>
+    /// <summary>
+    /// Загружает все файлы <c>*.json</c> из каталога. Подсистемы (поле <c>subsystems</c>)
+    /// могут быть описаны в других файлах этого каталога; они строятся раньше родителей.
+    /// </summary>
     public static IReadOnlyList<ComplexModel> LoadDirectory(string directory)
     {
         if (!Directory.Exists(directory))
             throw new TwinConfigurationException($"Каталог с описаниями двойников не найден: {directory}");
 
-        return Directory.GetFiles(directory, "*.json")
+        var sources = Directory.GetFiles(directory, "*.json")
             .Order(StringComparer.Ordinal)
-            .Select(LoadFile)
-            .ToList();
+            .Select(path => (Source: Path.GetFileName(path), Json: File.ReadAllText(path)));
+        return LoadAll(sources);
     }
 
+    /// <summary>Загружает набор описаний, между которыми могут быть ссылки на подсистемы.</summary>
+    /// <param name="sources">Имя источника для сообщений об ошибках и JSON-описание.</param>
+    public static IReadOnlyList<ComplexModel> LoadAll(IEnumerable<(string Source, string Json)> sources)
+    {
+        var documents = new Dictionary<string, (TwinDocument Document, string Source)>();
+        foreach (var (source, json) in sources)
+        {
+            var document = Parse(json, source);
+            var id = Required(document.Id, "id", source);
+            if (!documents.TryAdd(id, (document, source)))
+                throw new TwinConfigurationException($"{source}: двойник «{id}» уже описан в {documents[id].Source}.");
+        }
+
+        var built = new Dictionary<string, ComplexModel>();
+        var inProgress = new HashSet<string>();
+
+        ComplexModel BuildWithSubsystems(string id)
+        {
+            if (built.TryGetValue(id, out var ready))
+                return ready;
+
+            var (document, source) = documents[id];
+            if (!inProgress.Add(id))
+                throw new TwinConfigurationException($"{source}: циклическая ссылка на подсистемы через «{id}».");
+
+            var subsystems = new List<ComplexModel>();
+            foreach (var subsystemId in document.Subsystems ?? [])
+            {
+                if (subsystems.Any(s => s.Id == subsystemId))
+                    throw new TwinConfigurationException($"{source}: подсистема «{subsystemId}» указана дважды.");
+                if (!documents.ContainsKey(subsystemId))
+                    throw new TwinConfigurationException($"{source}: подсистема «{subsystemId}» не описана.");
+                subsystems.Add(BuildWithSubsystems(subsystemId));
+            }
+
+            var model = Build(document, source, subsystems);
+            inProgress.Remove(id);
+            built.Add(id, model);
+            return model;
+        }
+
+        foreach (var id in documents.Keys)
+            BuildWithSubsystems(id);
+
+        return documents.Keys.Select(id => built[id]).ToList();
+    }
+
+    /// <summary>Загружает один двойник без подсистем.</summary>
     public static ComplexModel LoadFile(string path) => Load(File.ReadAllText(path), Path.GetFileName(path));
 
+    /// <summary>Загружает один двойник без подсистем.</summary>
     /// <param name="source">Имя источника для сообщений об ошибках.</param>
     /// <exception cref="TwinConfigurationException">Описание некорректно.</exception>
     public static ComplexModel Load(string json, string source = "описание двойника")
+    {
+        var document = Parse(json, source);
+        if (document.Subsystems is { Count: > 0 })
+            throw new TwinConfigurationException($"{source}: двойник с подсистемами загружается вместе с ними (LoadDirectory или LoadAll).");
+
+        return Build(document, source, []);
+    }
+
+    private static TwinDocument Parse(string json, string source)
     {
         TwinDocument? document;
         try
@@ -47,15 +108,16 @@ public static class TwinDocumentLoader
             throw new TwinConfigurationException($"{source}: некорректный JSON: {ex.Message}", ex);
         }
 
-        if (document is null)
-            throw new TwinConfigurationException($"{source}: пустое описание.");
-
-        return Build(document, source);
+        return document ?? throw new TwinConfigurationException($"{source}: пустое описание.");
     }
 
-    private static ComplexModel Build(TwinDocument document, string source)
+    private static ComplexModel Build(TwinDocument document, string source, IReadOnlyList<ComplexModel> subsystems)
     {
         var twin = Wrap(source, () => new TwinObject(Required(document.Id, "id"), document.Name ?? document.Id!));
+        foreach (var subsystem in subsystems)
+            Wrap(source, () => { twin.AddChild(subsystem.Parametric); return subsystem; });
+
+        var subsystemIds = subsystems.Select(s => s.Id).ToList();
         var criteria = new List<QualityCriterion>();
 
         foreach (var aspectDocument in document.Aspects ?? [])
@@ -66,7 +128,7 @@ public static class TwinDocumentLoader
             foreach (var parameterDocument in aspectDocument.Parameters ?? [])
             {
                 var context = $"{source}: параметр «{parameterDocument.Id}»";
-                var parameter = Wrap(context, () => BuildParameter(parameterDocument));
+                var parameter = Wrap(context, () => BuildParameter(parameterDocument, subsystemIds));
                 Wrap(context, () => twin.AddParameter(aspectId, parameter, parameterDocument.Expert));
 
                 if (parameterDocument.Quality is { } quality)
@@ -78,10 +140,10 @@ public static class TwinDocumentLoader
             }
         }
 
-        return Wrap(source, () => new ComplexModel(twin, new QualimetricModel(criteria)));
+        return Wrap(source, () => new ComplexModel(twin, new QualimetricModel(criteria), subsystems));
     }
 
-    private static Parameter BuildParameter(ParameterDocument document)
+    private static Parameter BuildParameter(ParameterDocument document, IReadOnlyList<string> subsystemIds)
     {
         var min = Required(document.Min, "min");
         var max = Required(document.Max, "max");
@@ -104,7 +166,14 @@ public static class TwinDocumentLoader
             return Parameter.Primary(core, measure, fixation);
 
         var formula = Formula.Parse(document.Eval);
-        return Parameter.Secondary(core, measure, fixation, new EvalCoupling(formula.Variables, formula.Evaluate, formula.Text));
+        if (formula.SubsystemVariables.Count > 0 && subsystemIds.Count == 0)
+            throw new ArgumentException("формула использует sub.параметр, но у двойника нет подсистем (subsystems).");
+
+        return Parameter.Secondary(
+            core,
+            measure,
+            fixation,
+            new EvalCoupling(formula.Inputs(subsystemIds), values => formula.Evaluate(values, subsystemIds), formula.Text));
     }
 
     private static T Required<T>(T? value, string name, string? context = null) where T : struct =>
