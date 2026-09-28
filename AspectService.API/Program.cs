@@ -21,12 +21,12 @@ builder.Services.AddSwaggerGen(options =>
     {
         Title = "AspectService",
         Version = "v1",
-        Description = "Цифровой двойник двигателя насосного агрегата на базе параметрической и квалиметрической моделей.",
+        Description = "Цифровой двойник насосной станции на базе параметрической и квалиметрической моделей.",
     });
     options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, $"{Assembly.GetExecutingAssembly().GetName().Name}.xml"));
 });
 
-// Хранилище двойников, история SQLite, адаптер MQTT, встроенный брокер и симулятор двигателя.
+// Хранилище двойников, история SQLite, адаптеры MQTT и Modbus TCP, встроенный брокер и симуляторы двигателей.
 builder.Services.AddAspectInfrastructure(builder.Configuration);
 builder.Services.AddSingleton<TwinService>();
 
