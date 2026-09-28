@@ -55,9 +55,9 @@ AspectService.API.Tests             тесты REST API на запущенно�
 | `AspectService.Infrastructure/Configuration` | загрузка двойника из JSON, разбор формул Eval |
 | `AspectService.Infrastructure/Mqtt` | адаптер MQTT, схема топиков, встроенный брокер |
 | `AspectService.Infrastructure/Simulation` | модель двигателя и симулятор, публикующий показания в MQTT |
-| `AspectService.Infrastructure/Persistence` | хранилище двойников в памяти |
+| `AspectService.Infrastructure/Persistence` | хранилище двойников в памяти, история параметров в SQLite |
 | `AspectService.API/Controllers` | REST-эндпоинты: двойники, параметры, симулятор |
-| `AspectService.API/Services` | `TwinService` (доступ к двойникам под блокировкой), `TwinIngestionService` (приём измерений) |
+| `AspectService.API/Services` | `TwinService` (доступ к двойникам под блокировкой), `TwinIngestionService` (приём измерений), `TwinHistoryService` (сохранение и восстановление истории) |
 | `AspectService.API/Contracts` | запросы и ответы API |
 | `AspectService.API/Twins` | описания двойников (`pump-01.json`) |
 
@@ -82,7 +82,7 @@ PumpMotorSimulator ──MQTT──▶ брокер ──MQTT──▶ MqttDevi
 - [x] **Шаг 2.** Доменная модель (`Domain/Model`) и unit-тесты, включая восстановление значения параметра на заданный момент времени.
 - [x] **Шаг 3.** Infrastructure: интерфейсы-«порты» в Domain, хранилище в памяти, симулятор двигателя с внедрением неисправностей, MQTT-адаптер, встроенный брокер, описание двойника в `Twins/pump-01.json`, `docker-compose.yml` с Mosquitto.
 - [x] **Шаг 4.** API: сервис приёма измерений, контроллеры (в том числе значение параметра на заданный момент), подключение инфраструктуры в `Program.cs`, удаление шаблонного `WeatherForecast`.
-- [ ] **Шаг 5.** Хранение истории в SQLite, чтобы она сохранялась после перезапуска.
+- [x] **Шаг 5.** Хранение истории в SQLite: история и состояние двойника восстанавливаются после перезапуска, в памяти держится только недавнее окно.
 - [ ] **Шаг 6.** Развитие: второй протокол (OPC UA или Modbus), дочерние подсистемы, `Eval` по `P_sub`.
 
 ## Запуск
@@ -158,6 +158,24 @@ Swagger UI откроется по адресу <http://localhost:5266/swagger>.
 | `Simulator:Interval` | `00:00:01` | период опроса датчиков |
 | `Simulator:Seed` | - | начальное значение генератора шума для воспроизводимых запусков |
 | `Twins:Directory` | `Twins` | каталог с описаниями двойников |
+| `History:Enabled` | `true` | сохранять историю в SQLite |
+| `History:DatabasePath` | `data/history.db` | файл базы (относительно каталога проекта API) |
+| `History:MemoryRetention` | `1.00:00:00` | сколько истории держать в памяти; более старая читается из базы |
+| `History:FlushInterval` | `00:00:01` | как часто новые значения записываются в базу |
+
+### История в SQLite
+
+Каждое зафиксированное значение параметра записывается в файл `AspectService.API/data/history.db`
+(файл в `.gitignore`). При запуске сервис загружает из базы историю за последние сутки
+и восстанавливает текущее состояние двойника, поэтому после перезапуска `GET /api/twins/pump-01`
+сразу показывает последние известные значения.
+
+Базу можно открыть любым клиентом SQLite, например DB Browser for SQLite. Время в таблице
+`samples` хранится в тиках, а в представлении `samples_readable` оно показано в формате ISO 8601:
+
+```sql
+SELECT * FROM samples_readable WHERE parameter_id = 'winding_temperature' ORDER BY time;
+```
 
 Симулятор умеет внедрять неисправности: перегрузка, отказ охлаждения, износ подшипника,
 отказ датчика напряжения. Их влияние на оценку описано в [docs/model.md](docs/model.md#6-симулятор-двигателя).

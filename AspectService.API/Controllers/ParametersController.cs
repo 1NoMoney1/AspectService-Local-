@@ -25,24 +25,38 @@ public sealed class ParametersController : ControllerBase
     [HttpGet]
     public ParameterResponse Get(string twinId, string parameterId) => _twins.GetParameter(twinId, parameterId);
 
-    /// <summary>История значений параметра, зафиксированных по таймеру или при изменении больше Δ_min.</summary>
+    /// <summary>
+    /// История значений параметра, зафиксированных по таймеру или при изменении больше Δ_min.
+    /// Значения старше окна в памяти читаются из базы истории.
+    /// </summary>
     /// <param name="twinId">Идентификатор двойника.</param>
     /// <param name="parameterId">Идентификатор параметра.</param>
     /// <param name="from">Начало периода (включительно); если не задано, с первого значения.</param>
     /// <param name="to">Конец периода (включительно); если не задано, до последнего значения.</param>
+    /// <param name="cancellationToken">Отмена запроса.</param>
     [HttpGet("history")]
-    public HistoryResponse GetHistory(string twinId, string parameterId, [FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to) =>
-        _twins.GetHistory(twinId, parameterId, from, to);
+    public Task<HistoryResponse> GetHistory(
+        string twinId,
+        string parameterId,
+        [FromQuery] DateTimeOffset? from,
+        [FromQuery] DateTimeOffset? to,
+        CancellationToken cancellationToken) =>
+        _twins.GetHistoryAsync(twinId, parameterId, from, to, cancellationToken);
 
     /// <summary>Значение параметра на заданный момент, восстановленное интерполяцией истории.</summary>
     /// <param name="twinId">Идентификатор двойника.</param>
     /// <param name="parameterId">Идентификатор параметра.</param>
     /// <param name="at">Момент времени, например 2026-09-28T12:00:00Z.</param>
+    /// <param name="cancellationToken">Отмена запроса.</param>
     [HttpGet("value")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ValueAtResponse GetValueAt(string twinId, string parameterId, [FromQuery, BindRequired] DateTimeOffset at) =>
-        _twins.GetValueAt(twinId, parameterId, at);
+    public Task<ValueAtResponse> GetValueAt(
+        string twinId,
+        string parameterId,
+        [FromQuery, BindRequired] DateTimeOffset at,
+        CancellationToken cancellationToken) =>
+        _twins.GetValueAtAsync(twinId, parameterId, at, cancellationToken);
 
     /// <summary>Задаёт экспертное значение ve.</summary>
     /// <param name="twinId">Идентификатор двойника.</param>

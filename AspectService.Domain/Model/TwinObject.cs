@@ -1,4 +1,5 @@
 using AspectService.Domain.Model.Coupling;
+using AspectService.Domain.Model.Temporal;
 
 namespace AspectService.Domain.Model;
 
@@ -99,16 +100,58 @@ public sealed class TwinObject
             throw new InvalidOperationException(
                 $"Параметр «{parameterId}» вторичный: его значение вычисляет оператор Eval.");
 
-        if (!parameter.Accept(value, timestamp))
+        if (!Accept(parameter, value, timestamp))
             return false;
 
         EvaluateSecondary(parameterId, timestamp);
         return true;
     }
 
+    /// <summary>
+    /// Значение зафиксировано в истории параметра (событие E). По нему сохраняется история.
+    /// Вызывается синхронно, внутри операции, которая изменила объект.
+    /// </summary>
+    public event Action<Parameter, ParameterSample>? SampleFixed;
+
     /// <summary>Срабатывание таймера фиксации для всех параметров объекта.</summary>
     /// <returns>Количество параметров, значения которых зафиксированы.</returns>
-    public int Tick(DateTimeOffset now) => Parameters.Count(p => p.Temporal.Tick(now));
+    public int Tick(DateTimeOffset now)
+    {
+        var count = 0;
+        foreach (var parameter in Parameters)
+        {
+            if (!parameter.Temporal.Tick(now))
+                continue;
+
+            count++;
+            SampleFixed?.Invoke(parameter, parameter.Temporal.History[^1]);
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// Загружает сохранённую историю в параметр, у которого ещё нет значений: последнее значение
+    /// становится текущим. Событие <see cref="SampleFixed"/> при этом не возникает.
+    /// </summary>
+    public void RestoreHistory(string parameterId, IReadOnlyList<ParameterSample> history) =>
+        GetParameter(parameterId).Restore(history);
+
+    /// <summary>
+    /// Удаляет из памяти значения старше <paramref name="cutoff"/>, оставляя у каждого параметра
+    /// последнее зафиксированное значение.
+    /// </summary>
+    /// <returns>Количество удалённых значений.</returns>
+    public int TrimHistory(DateTimeOffset cutoff) => Parameters.Sum(p => p.Temporal.TrimBefore(cutoff));
+
+    private bool Accept(Parameter parameter, double value, DateTimeOffset timestamp)
+    {
+        var acceptance = parameter.Accept(value, timestamp);
+        if (acceptance == Acceptance.Fixed)
+            SampleFixed?.Invoke(parameter, parameter.Temporal.History[^1]);
+
+        return acceptance != Acceptance.Stale;
+    }
 
     /// <summary>
     /// Оператор Eval: пересчитывает вторичные параметры, которые прямо или через другие
@@ -142,7 +185,7 @@ public sealed class TwinObject
             // Входы могли прийти с разными метками времени; вторичный параметр не должен
             // «уходить в прошлое» относительно уже вычисленных значений.
             var at = parameter.Temporal.LastTimestamp is { } last && last > timestamp ? last : timestamp;
-            if (parameter.Accept(result, at))
+            if (Accept(parameter, result, at))
                 changed.Add(parameter.Id);
         }
     }

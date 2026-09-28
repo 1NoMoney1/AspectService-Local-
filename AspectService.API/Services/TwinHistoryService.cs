@@ -1,0 +1,144 @@
+using System.Threading.Channels;
+using AspectService.Domain.Abstractions;
+using AspectService.Infrastructure.Persistence;
+using Microsoft.Extensions.Options;
+
+namespace AspectService.API.Services;
+
+/// <summary>
+/// Сохранение истории параметров в <see cref="IHistoryStore"/>:
+/// <list type="bullet">
+/// <item>при запуске загружает в двойники историю за окно <see cref="HistoryOptions.MemoryRetention"/>
+/// (или хотя бы последнее значение), так что состояние восстанавливается после перезапуска;</item>
+/// <item>собирает зафиксированные значения (событие <c>TwinObject.SampleFixed</c>) и пакетами
+/// записывает их в базу;</item>
+/// <item>после записи удаляет из памяти значения старше окна.</item>
+/// </list>
+/// </summary>
+/// <remarks>
+/// Регистрируется раньше <see cref="TwinIngestionService"/>: история восстанавливается до приёма
+/// первых измерений, а при остановке последние значения записываются уже после остановки приёма.
+/// </remarks>
+public sealed class TwinHistoryService : BackgroundService
+{
+    // Если база долго недоступна, самые старые из незаписанных значений отбрасываются.
+    private const int MaxUnsaved = 100_000;
+
+    private readonly ITwinRepository _repository;
+    private readonly TwinService _twins;
+    private readonly IHistoryStore _store;
+    private readonly HistoryOptions _options;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger<TwinHistoryService> _logger;
+    private readonly Channel<HistoryRecord> _pending = Channel.CreateUnbounded<HistoryRecord>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly List<HistoryRecord> _unsaved = new();
+
+    public TwinHistoryService(
+        ITwinRepository repository,
+        TwinService twins,
+        IHistoryStore store,
+        IOptions<HistoryOptions> options,
+        TimeProvider timeProvider,
+        ILogger<TwinHistoryService> logger)
+    {
+        _repository = repository;
+        _twins = twins;
+        _store = store;
+        _options = options.Value;
+        _timeProvider = timeProvider;
+        _logger = logger;
+    }
+
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (!_options.Enabled)
+        {
+            _logger.LogInformation("Сохранение истории выключено: история хранится только в памяти");
+            return;
+        }
+
+        await RestoreAsync(cancellationToken);
+
+        foreach (var model in _repository.GetAll())
+        {
+            var twinId = model.Id;
+            model.Parametric.SampleFixed += (parameter, sample) =>
+                _pending.Writer.TryWrite(new HistoryRecord(twinId, parameter.Id, sample));
+        }
+
+        await base.StartAsync(cancellationToken);
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(_options.FlushInterval, _timeProvider);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stoppingToken))
+            {
+                // Пока значения не записаны, их нельзя удалять из памяти.
+                if (await FlushAsync(stoppingToken))
+                    _twins.TrimHistory(_timeProvider.GetUtcNow() - _options.MemoryRetention);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+
+        await FlushAsync(CancellationToken.None);
+    }
+
+    private async Task RestoreAsync(CancellationToken cancellationToken)
+    {
+        var from = _timeProvider.GetUtcNow() - _options.MemoryRetention;
+        var restored = 0;
+
+        foreach (var model in _repository.GetAll())
+        {
+            foreach (var parameter in model.Parametric.Parameters)
+            {
+                var samples = await _store.GetAsync(model.Id, parameter.Id, from, null, cancellationToken);
+
+                // Сервис был остановлен дольше окна: восстанавливается хотя бы последнее известное значение.
+                if (samples.Count == 0 && (await _store.GetNeighborsAsync(model.Id, parameter.Id, from, cancellationToken)).Before is { } last)
+                    samples = [last];
+
+                if (samples.Count == 0)
+                    continue;
+
+                _twins.RestoreHistory(model.Id, parameter.Id, samples);
+                restored += samples.Count;
+            }
+        }
+
+        _logger.LogInformation("История параметров: {Path}, восстановлено значений: {Count}", _options.DatabasePath, restored);
+    }
+
+    /// <returns><c>true</c>, если все накопленные значения записаны.</returns>
+    private async Task<bool> FlushAsync(CancellationToken cancellationToken)
+    {
+        while (_pending.Reader.TryRead(out var record))
+            _unsaved.Add(record);
+
+        if (_unsaved.Count == 0)
+            return true;
+
+        try
+        {
+            await _store.AppendAsync(_unsaved, cancellationToken);
+            _unsaved.Clear();
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Не удалось записать историю ({Count} значений), повтор при следующей записи", _unsaved.Count);
+            if (_unsaved.Count > MaxUnsaved)
+            {
+                _logger.LogWarning("Отброшено {Count} самых старых незаписанных значений", _unsaved.Count - MaxUnsaved);
+                _unsaved.RemoveRange(0, _unsaved.Count - MaxUnsaved);
+            }
+
+            return false;
+        }
+    }
+}

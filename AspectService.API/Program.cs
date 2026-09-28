@@ -26,9 +26,12 @@ builder.Services.AddSwaggerGen(options =>
     options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, $"{Assembly.GetExecutingAssembly().GetName().Name}.xml"));
 });
 
-// Хранилище двойников, адаптер MQTT, встроенный брокер и симулятор двигателя.
+// Хранилище двойников, история SQLite, адаптер MQTT, встроенный брокер и симулятор двигателя.
 builder.Services.AddAspectInfrastructure(builder.Configuration);
 builder.Services.AddSingleton<TwinService>();
+
+// Порядок важен: история восстанавливается до начала приёма измерений.
+builder.Services.AddHostedService<TwinHistoryService>();
 builder.Services.AddHostedService<TwinIngestionService>();
 
 var app = builder.Build();

@@ -70,7 +70,7 @@ public sealed class ParameterTemporal
     /// снято раньше, но ещё не дошло, и оно было бы отброшено как устаревшее.
     /// </remarks>
     /// <returns><c>true</c>, если значение зафиксировано в истории.</returns>
-    public bool Tick(DateTimeOffset now)
+    internal bool Tick(DateTimeOffset now)
     {
         if (Current is not { } current || LastFixed is not { } lastFixed || IsStale(now))
             return false;
@@ -92,6 +92,16 @@ public sealed class ParameterTemporal
         if (Current is { } current && (points.Count == 0 || current.Timestamp > points[^1].Timestamp))
             points.Add(current);
 
+        return Interpolate(points, time, mode);
+    }
+
+    /// <summary>
+    /// Значение на момент <paramref name="time"/> по точкам, упорядоченным по времени. Используется
+    /// и для истории в памяти, и для значений, прочитанных из хранилища.
+    /// </summary>
+    /// <returns><c>null</c>, если точек нет или момент раньше первой точки.</returns>
+    public static double? Interpolate(IReadOnlyList<ParameterSample> points, DateTimeOffset time, InterpolationMode mode)
+    {
         if (points.Count == 0 || time < points[0].Timestamp)
             return null;
 
@@ -105,9 +115,45 @@ public sealed class ParameterTemporal
         return left.Value + (right.Value - left.Value) * fraction;
     }
 
+    /// <summary>
+    /// Загружает сохранённую историю в параметр, у которого ещё нет значений.
+    /// Последнее значение истории становится текущим.
+    /// </summary>
+    internal void Restore(IReadOnlyList<ParameterSample> history)
+    {
+        if (Current is not null || _history.Count > 0)
+            throw new InvalidOperationException("История восстанавливается только в параметр без значений.");
+        for (var i = 1; i < history.Count; i++)
+        {
+            if (history[i].Timestamp < history[i - 1].Timestamp)
+                throw new ArgumentException("Сохранённая история не упорядочена по времени.", nameof(history));
+        }
+
+        if (history.Count == 0)
+            return;
+
+        _history.AddRange(history);
+        Current = history[^1];
+    }
+
+    /// <summary>
+    /// Удаляет из памяти значения старше <paramref name="cutoff"/>. Последнее зафиксированное
+    /// значение остаётся всегда: от него отсчитываются таймер и Δ_min.
+    /// </summary>
+    /// <returns>Количество удалённых значений.</returns>
+    internal int TrimBefore(DateTimeOffset cutoff)
+    {
+        var count = 0;
+        while (count < _history.Count - 1 && _history[count].Timestamp < cutoff)
+            count++;
+
+        _history.RemoveRange(0, count);
+        return count;
+    }
+
     private ParameterSample? LastFixed => _history.Count > 0 ? _history[^1] : null;
 
-    private static int LastIndexAtOrBefore(List<ParameterSample> points, DateTimeOffset time)
+    private static int LastIndexAtOrBefore(IReadOnlyList<ParameterSample> points, DateTimeOffset time)
     {
         int lo = 0, hi = points.Count - 1;
         while (lo < hi)

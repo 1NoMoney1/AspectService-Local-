@@ -4,6 +4,9 @@ using AspectService.API.Contracts;
 using AspectService.Domain.Abstractions;
 using AspectService.Domain.Model;
 using AspectService.Domain.Model.Qualimetry;
+using AspectService.Domain.Model.Temporal;
+using AspectService.Infrastructure.Persistence;
+using Microsoft.Extensions.Options;
 
 namespace AspectService.API.Services;
 
@@ -37,14 +40,22 @@ public enum IngestionOutcome
 /// поэтому любое обращение к модели выполняется под её блокировкой, а наружу отдаются
 /// только неизменяемые ответы.
 /// </summary>
+/// <remarks>
+/// В памяти хранится только недавняя история (<see cref="HistoryOptions.MemoryRetention"/>);
+/// запросы за более ранний период дополняются значениями из <see cref="IHistoryStore"/>.
+/// </remarks>
 public sealed partial class TwinService
 {
     private readonly ITwinRepository _repository;
+    private readonly IHistoryStore _store;
+    private readonly bool _historyStored;
     private readonly ConcurrentDictionary<string, object> _locks = new();
 
-    public TwinService(ITwinRepository repository)
+    public TwinService(ITwinRepository repository, IHistoryStore store, IOptions<HistoryOptions> history)
     {
         _repository = repository;
+        _store = store;
+        _historyStored = history.Value.Enabled;
     }
 
     public IReadOnlyList<TwinSummaryResponse> GetTwins() =>
@@ -57,23 +68,52 @@ public sealed partial class TwinService
     public ParameterResponse GetParameter(string twinId, string parameterId) =>
         Use(twinId, model => TwinMapper.ToParameter(model, FindParameter(model, parameterId)));
 
-    public HistoryResponse GetHistory(string twinId, string parameterId, DateTimeOffset? from, DateTimeOffset? to) =>
-        Use(twinId, model =>
+    public async Task<HistoryResponse> GetHistoryAsync(
+        string twinId,
+        string parameterId,
+        DateTimeOffset? from,
+        DateTimeOffset? to,
+        CancellationToken cancellationToken)
+    {
+        var (samples, oldestInMemory, dimension) = Use(twinId, model =>
         {
             var parameter = FindParameter(model, parameterId);
-            var samples = parameter.Temporal.History
-                .Where(s => (from is null || s.Timestamp >= from) && (to is null || s.Timestamp <= to))
-                .Select(TwinMapper.ToSample)
-                .ToList();
-            return new HistoryResponse(twinId, parameterId, parameter.Core.Dimension, samples);
+            var history = parameter.Temporal.History;
+            var inPeriod = history.Where(s => (from is null || s.Timestamp >= from) && (to is null || s.Timestamp <= to)).ToList();
+            return (inPeriod, history.Count > 0 ? history[0].Timestamp : (DateTimeOffset?)null, parameter.Core.Dimension);
         });
 
-    public ValueAtResponse GetValueAt(string twinId, string parameterId, DateTimeOffset at) =>
-        Use(twinId, model =>
+        // Часть периода раньше окна в памяти читается из базы.
+        if (_historyStored && (oldestInMemory is null || from is null || from < oldestInMemory))
+        {
+            var olderTo = oldestInMemory is { } oldest && (to is null || to >= oldest) ? oldest.AddTicks(-1) : to;
+            var older = await _store.GetAsync(twinId, parameterId, from, olderTo, cancellationToken);
+            samples = older.Concat(samples).ToList();
+        }
+
+        return new HistoryResponse(twinId, parameterId, dimension, samples.Select(TwinMapper.ToSample).ToList());
+    }
+
+    public async Task<ValueAtResponse> GetValueAtAsync(string twinId, string parameterId, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        var (value, oldestInMemory, interpolation, dimension) = Use(twinId, model =>
         {
             var parameter = FindParameter(model, parameterId);
-            return new ValueAtResponse(twinId, parameterId, at, parameter.ValueAt(at), parameter.Core.Dimension);
+            var history = parameter.Temporal.History;
+            return (parameter.ValueAt(at), history.Count > 0 ? history[0].Timestamp : (DateTimeOffset?)null,
+                parameter.Interpolation, parameter.Core.Dimension);
         });
+
+        // Момент раньше окна в памяти: соседние значения берутся из базы.
+        if (_historyStored && oldestInMemory is { } oldest && at < oldest)
+        {
+            var (before, after) = await _store.GetNeighborsAsync(twinId, parameterId, at, cancellationToken);
+            var points = new[] { before, after }.OfType<ParameterSample>().ToList();
+            value = ParameterTemporal.Interpolate(points, at, interpolation);
+        }
+
+        return new ValueAtResponse(twinId, parameterId, at, value, dimension);
+    }
 
     public ParameterResponse SetExpertValue(string twinId, string parameterId, double? value) =>
         Use(twinId, model =>
@@ -133,6 +173,19 @@ public sealed partial class TwinService
         foreach (var model in _repository.GetAll())
             Locked(model, m => m.Parametric.Tick(now));
     }
+
+    /// <summary>Загружает сохранённую историю в параметр, у которого ещё нет значений.</summary>
+    public void RestoreHistory(string twinId, string parameterId, IReadOnlyList<ParameterSample> history) =>
+        Use(twinId, model =>
+        {
+            model.Parametric.RestoreHistory(parameterId, history);
+            return history.Count;
+        });
+
+    /// <summary>Удаляет из памяти историю старше <paramref name="cutoff"/> у всех двойников.</summary>
+    /// <returns>Количество удалённых значений.</returns>
+    public int TrimHistory(DateTimeOffset cutoff) =>
+        _repository.GetAll().Sum(model => Locked(model, m => m.Parametric.TrimHistory(cutoff)));
 
     private T Use<T>(string twinId, Func<ComplexModel, T> action)
     {
