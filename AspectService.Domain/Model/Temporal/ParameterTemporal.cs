@@ -12,13 +12,13 @@ public sealed class ParameterTemporal
         Policy = policy;
     }
 
-    /// <summary>E — событие фиксации значения.</summary>
+    /// <summary>E - событие фиксации значения.</summary>
     public FixationPolicy Policy { get; }
 
-    /// <summary>V_temp — текущее значение и момент его получения; <c>null</c>, пока значений не было.</summary>
+    /// <summary>V_temp - текущее значение и момент его получения; <c>null</c>, пока значений не было.</summary>
     public ParameterSample? Current { get; private set; }
 
-    /// <summary>⋃V(t_i) — зафиксированные значения в порядке возрастания времени.</summary>
+    /// <summary>⋃V(t_i) - зафиксированные значения в порядке возрастания времени.</summary>
     public IReadOnlyList<ParameterSample> History => _history;
 
     /// <summary>Самый поздний известный момент времени: текущего значения или последней фиксации.</summary>

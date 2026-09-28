@@ -6,7 +6,7 @@ namespace AspectService.Infrastructure.Persistence;
 
 /// <summary>
 /// Хранилище моделей в памяти процесса: состояние и история теряются при перезапуске
-/// (хранение истории в SQLite — шаг 5).
+/// (хранение истории в SQLite - шаг 5).
 /// </summary>
 public sealed class InMemoryTwinRepository : ITwinRepository
 {

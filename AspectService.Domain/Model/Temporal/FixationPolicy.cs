@@ -22,7 +22,7 @@ public sealed record FixationPolicy
     /// <summary>Интервал таймера.</summary>
     public TimeSpan? Interval { get; }
 
-    /// <summary>Δ_min &gt; 0 — минимальное изменение значения, которое фиксируется.</summary>
+    /// <summary>Δ_min &gt; 0 - минимальное изменение значения, которое фиксируется.</summary>
     public double? DeltaMin { get; }
 
     /// <summary>Нужно ли зафиксировать новое значение с учётом последнего зафиксированного.</summary>

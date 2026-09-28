@@ -80,7 +80,7 @@ public sealed class PumpMotorModel
         ];
     }
 
-    /// <summary>Нормально распределённый шум (преобразование Бокса — Мюллера).</summary>
+    /// <summary>Нормально распределённый шум (преобразование Бокса-Мюллера).</summary>
     private double Noise(double sigma)
     {
         var u1 = 1 - _random.NextDouble();

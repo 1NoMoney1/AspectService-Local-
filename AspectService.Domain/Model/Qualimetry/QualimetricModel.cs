@@ -8,10 +8,10 @@ namespace AspectService.Domain.Model.Qualimetry;
 /// <remarks>
 /// Правила для каждого параметра:
 /// <list type="number">
-/// <item>vm ещё не получено — <see cref="QualityStatus.Unknown"/>;</item>
-/// <item>vm вне области определения [vmin; vmax] — <see cref="QualityStatus.Critical"/>;</item>
-/// <item>нет критерия — <see cref="QualityStatus.Normal"/> (проверяется только область определения);</item>
-/// <item>невязка не определена (нет ve или ve = 0 для относительной меры) — <see cref="QualityStatus.Unknown"/>;</item>
+/// <item>vm ещё не получено - <see cref="QualityStatus.Unknown"/>;</item>
+/// <item>vm вне области определения [vmin; vmax] - <see cref="QualityStatus.Critical"/>;</item>
+/// <item>нет критерия - <see cref="QualityStatus.Normal"/> (проверяется только область определения);</item>
+/// <item>невязка не определена (нет ve или ve = 0 для относительной меры) - <see cref="QualityStatus.Unknown"/>;</item>
 /// <item>иначе статус по порогам критерия.</item>
 /// </list>
 /// </remarks>

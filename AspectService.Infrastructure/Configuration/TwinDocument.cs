@@ -36,7 +36,7 @@ internal sealed class ParameterDocument
 
     public double? Max { get; set; }
 
-    /// <summary>По умолчанию — 0, если он входит в [min; max], иначе min.</summary>
+    /// <summary>По умолчанию - 0, если он входит в [min; max], иначе min.</summary>
     public double? Init { get; set; }
 
     public string? Dimension { get; set; }

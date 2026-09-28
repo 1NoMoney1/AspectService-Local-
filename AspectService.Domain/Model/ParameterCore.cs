@@ -46,10 +46,10 @@ public sealed record ParameterCore
     /// <summary>vmax.</summary>
     public double Max { get; }
 
-    /// <summary>init — значение по умолчанию.</summary>
+    /// <summary>init - значение по умолчанию.</summary>
     public double Init { get; }
 
-    /// <summary>dim — размерность (единица измерения).</summary>
+    /// <summary>dim - размерность (единица измерения).</summary>
     public string Dimension { get; }
 
     /// <summary>Входит ли значение в область определения [vmin; vmax].</summary>

@@ -9,7 +9,7 @@ namespace AspectService.Infrastructure.Configuration;
 /// <remarks>
 /// Поддерживаются числа, идентификаторы параметров, операции <c>+ - * / ^</c>, скобки
 /// и функции <c>sqrt</c>, <c>abs</c>, <c>min</c>, <c>max</c>, <c>pow</c>.
-/// Входные параметры Eval — все идентификаторы, встречающиеся в формуле.
+/// Входные параметры Eval - все идентификаторы, встречающиеся в формуле.
 /// </remarks>
 public sealed class Formula
 {

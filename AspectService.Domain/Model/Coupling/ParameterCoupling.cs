@@ -13,16 +13,16 @@ public sealed class ParameterCoupling
         Operator = @operator;
     }
 
-    /// <summary>ve — экспертное (заданное) значение.</summary>
+    /// <summary>ve - экспертное (заданное) значение.</summary>
     public double? ExpertValue { get; private set; }
 
-    /// <summary>vm — измеренное или вычисленное значение.</summary>
+    /// <summary>vm - измеренное или вычисленное значение.</summary>
     public double? MeasuredValue { get; private set; }
 
-    /// <summary>M — мера невязки.</summary>
+    /// <summary>M - мера невязки.</summary>
     public IMeasure Measure { get; }
 
-    /// <summary>C — оператор сопряжения.</summary>
+    /// <summary>C - оператор сопряжения.</summary>
     public CouplingOperator Operator { get; }
 
     /// <summary>Δ = f_M(ve, vm); <c>null</c>, пока не известно одно из значений.</summary>
