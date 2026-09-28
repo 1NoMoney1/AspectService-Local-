@@ -61,15 +61,20 @@ public sealed class ParameterTemporal
     }
 
     /// <summary>
-    /// Срабатывание таймера: если интервал истёк, текущее значение фиксируется на момент <paramref name="now"/>
-    /// даже без новых измерений.
+    /// Срабатывание таймера при отсутствии измерений: если интервал истёк и с последней фиксации,
+    /// и с последнего измерения, текущее значение фиксируется на момент <paramref name="now"/>.
     /// </summary>
+    /// <remarks>
+    /// Пока измерения поступают, таймер проверяется при каждом из них (<see cref="Observe"/>).
+    /// Иначе фиксация на момент <paramref name="now"/> могла бы опередить измерение, которое
+    /// снято раньше, но ещё не дошло, и оно было бы отброшено как устаревшее.
+    /// </remarks>
     /// <returns><c>true</c>, если значение зафиксировано в истории.</returns>
     public bool Tick(DateTimeOffset now)
     {
         if (Current is not { } current || LastFixed is not { } lastFixed || IsStale(now))
             return false;
-        if (!Policy.IsTimerElapsed(lastFixed, now))
+        if (!Policy.IsTimerElapsed(lastFixed, now) || !Policy.IsTimerElapsed(current, now))
             return false;
 
         _history.Add(new ParameterSample(now, current.Value));

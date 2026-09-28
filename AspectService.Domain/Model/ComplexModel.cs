@@ -33,4 +33,21 @@ public sealed class ComplexModel
 
     /// <summary>Квалиметрическая оценка текущего состояния.</summary>
     public TwinQuality Evaluate() => Qualimetric.Evaluate(Parametric);
+
+    /// <summary>Задаёт или заменяет критерий оценки параметра.</summary>
+    /// <exception cref="KeyNotFoundException">Параметр не найден.</exception>
+    public void SetCriterion(QualityCriterion criterion)
+    {
+        Parametric.GetParameter(criterion.ParameterId);
+        Qualimetric.SetCriterion(criterion);
+    }
+
+    /// <summary>Удаляет критерий: параметр будет проверяться только на область определения.</summary>
+    /// <returns><c>false</c>, если критерия не было.</returns>
+    /// <exception cref="KeyNotFoundException">Параметр не найден.</exception>
+    public bool RemoveCriterion(string parameterId)
+    {
+        Parametric.GetParameter(parameterId);
+        return Qualimetric.RemoveCriterion(parameterId);
+    }
 }

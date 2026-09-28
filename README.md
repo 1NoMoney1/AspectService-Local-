@@ -43,6 +43,7 @@ AspectService.API             ASP.NET Core Web API: контроллеры, пр
 
 AspectService.Domain.Tests          тесты доменной модели (папка решения Tests/Domain)
 AspectService.Infrastructure.Tests  тесты инфраструктуры, в том числе сквозные через MQTT (Tests/Infrastructure)
+AspectService.API.Tests             тесты REST API на запущенном сервисе (Tests/API)
 ```
 
 Что где лежит:
@@ -55,15 +56,20 @@ AspectService.Infrastructure.Tests  тесты инфраструктуры, в 
 | `AspectService.Infrastructure/Mqtt` | адаптер MQTT, схема топиков, встроенный брокер |
 | `AspectService.Infrastructure/Simulation` | модель двигателя и симулятор, публикующий показания в MQTT |
 | `AspectService.Infrastructure/Persistence` | хранилище двойников в памяти |
+| `AspectService.API/Controllers` | REST-эндпоинты: двойники, параметры, симулятор |
+| `AspectService.API/Services` | `TwinService` (доступ к двойникам под блокировкой), `TwinIngestionService` (приём измерений) |
+| `AspectService.API/Contracts` | запросы и ответы API |
 | `AspectService.API/Twins` | описания двойников (`pump-01.json`) |
 
 `Domain` ни от чего не зависит. `Infrastructure` реализует интерфейсы домена.
 `API` связывает всё вместе и публикует REST-эндпоинты.
 
-Поток данных (цель шагов 2-4):
+Поток данных:
 
 ```
-Симулятор двигателя ──MQTT──▶ брокер ──MQTT──▶ MqttDeviceAdapter ──▶ IngestionService
+PumpMotorSimulator ──MQTT──▶ брокер ──MQTT──▶ MqttDeviceAdapter ──▶ TwinIngestionService
+                                                                          │
+                                                                     TwinService
                                                                           │
                      vm → фиксация в историю (P_t) → Δ → Eval → квалиметрия
                                                                           │
@@ -75,8 +81,8 @@ AspectService.Infrastructure.Tests  тесты инфраструктуры, в 
 - [x] **Шаг 1.** Базовая версия: каркас преподавателя, README, описание модели, CI.
 - [x] **Шаг 2.** Доменная модель (`Domain/Model`) и unit-тесты, включая восстановление значения параметра на заданный момент времени.
 - [x] **Шаг 3.** Infrastructure: интерфейсы-«порты» в Domain, хранилище в памяти, симулятор двигателя с внедрением неисправностей, MQTT-адаптер, встроенный брокер, описание двойника в `Twins/pump-01.json`, `docker-compose.yml` с Mosquitto.
-- [ ] **Шаг 4.** API: сервис приёма измерений, контроллеры, подключение инфраструктуры в `Program.cs`, удаление шаблонного `WeatherForecast`.
-- [ ] **Шаг 5.** Хранение истории в SQLite, эндпоинт значения параметра на заданный момент времени.
+- [x] **Шаг 4.** API: сервис приёма измерений, контроллеры (в том числе значение параметра на заданный момент), подключение инфраструктуры в `Program.cs`, удаление шаблонного `WeatherForecast`.
+- [ ] **Шаг 5.** Хранение истории в SQLite, чтобы она сохранялась после перезапуска.
 - [ ] **Шаг 6.** Развитие: второй протокол (OPC UA или Modbus), дочерние подсистемы, `Eval` по `P_sub`.
 
 ## Запуск
@@ -89,9 +95,39 @@ dotnet test AspectService.sln
 dotnet run --project AspectService.API --launch-profile http
 ```
 
-Swagger UI откроется по адресу <http://localhost:5266/swagger>. Инфраструктура
-(симулятор, адаптер MQTT) подключается к API на шаге 4; до этого её работу показывают
-тесты `AspectService.Infrastructure.Tests`.
+Swagger UI откроется по адресу <http://localhost:5266/swagger>. В режиме Development
+сервис сам запускает встроенный брокер MQTT и симулятор двигателя, так что через секунду
+после старта у двойника `pump-01` появляются данные. Примеры запросов есть
+в `AspectService.API/AspectService.API.http`.
+
+### Эндпоинты
+
+| Метод и путь | Назначение |
+|---|---|
+| `GET /api/twins` | список двойников с общей оценкой |
+| `GET /api/twins/{twinId}` | аспекты и параметры: ve, vm, Δ, текущее значение, оценка |
+| `GET /api/twins/{twinId}/quality` | квалиметрическая оценка по всем параметрам |
+| `GET /api/twins/{twinId}/parameters/{parameterId}` | один параметр: P_Core, P_C, P_t и оценка |
+| `GET .../parameters/{parameterId}/history?from=&to=` | история значений |
+| `GET .../parameters/{parameterId}/value?at=` | значение на заданный момент (интерполяция истории) |
+| `PUT .../parameters/{parameterId}/expert` | задать экспертное значение ve |
+| `PUT .../parameters/{parameterId}/criterion` | задать пороги оценки |
+| `DELETE .../parameters/{parameterId}/criterion` | удалить критерий |
+| `GET /api/simulator` | состояние симулятора |
+| `PUT /api/simulator/fault` | внедрить неисправность |
+
+Ошибки возвращаются в формате ProblemDetails: 404, если двойник или параметр не найден,
+400, если запрос нарушает ограничения модели (например, ve вне `[vmin; vmax]`).
+
+### Демонстрация
+
+1. Запустить сервис и открыть Swagger.
+2. `GET /api/twins/pump-01/quality` - все параметры в норме.
+3. `PUT /api/simulator/fault` с телом `{ "fault": "Overload" }` - через секунду ток и мощность
+   становятся Critical, а за несколько минут обмотка нагревается до Warning.
+4. `PUT /api/simulator/fault` с телом `{ "fault": "None" }` - ток возвращается в норму,
+   температура снижается постепенно.
+5. `GET /api/twins/pump-01/parameters/winding_temperature/history` - история нагрева.
 
 ### Брокер MQTT
 
@@ -105,7 +141,11 @@ Swagger UI откроется по адресу <http://localhost:5266/swagger>.
   docker compose up -d
   ```
 
-  Сервису при этом нужен `Mqtt:EmbeddedBroker=false`.
+  Сервису при этом нужен `Mqtt:EmbeddedBroker=false`, например:
+
+  ```bash
+  Mqtt__EmbeddedBroker=false dotnet run --project AspectService.API --launch-profile http
+  ```
 
 Настройки (секции `appsettings.json`):
 
@@ -113,7 +153,7 @@ Swagger UI откроется по адресу <http://localhost:5266/swagger>.
 |---|---|---|
 | `Mqtt:Host`, `Mqtt:Port` | `localhost`, `1883` | адрес брокера |
 | `Mqtt:TopicPrefix` | `aspect/devices` | начало топиков |
-| `Mqtt:EmbeddedBroker` | `false` | запускать встроенный брокер |
+| `Mqtt:EmbeddedBroker` | `false` (в Development - `true`) | запускать встроенный брокер |
 | `Simulator:Enabled` | `true` | выключается, если данные публикует реальное устройство |
 | `Simulator:Interval` | `00:00:01` | период опроса датчиков |
 | `Simulator:Seed` | - | начальное значение генератора шума для воспроизводимых запусков |

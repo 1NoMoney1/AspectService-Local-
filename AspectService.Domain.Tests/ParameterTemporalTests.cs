@@ -47,6 +47,35 @@ public class ParameterTemporalTests
     }
 
     [Fact]
+    public void Tick_KeepsFixingDuringLongSilence()
+    {
+        var twin = Single(new FixationPolicy(TimeSpan.FromSeconds(10), null));
+        twin.ApplyReading(ParameterId, 42, At(0));
+        twin.ApplyReading(ParameterId, 42, At(5));
+
+        Assert.Equal(0, twin.Tick(At(10)));
+        Assert.Equal(1, twin.Tick(At(15)));
+        Assert.Equal(0, twin.Tick(At(20)));
+        Assert.Equal(1, twin.Tick(At(25)));
+
+        Assert.Equal(new[] { At(0), At(15), At(25) }, twin.GetParameter(ParameterId).Temporal.History.Select(s => s.Timestamp));
+    }
+
+    [Fact]
+    public void Tick_DoesNotOvertakeReadingInTransit()
+    {
+        var twin = Single(new FixationPolicy(TimeSpan.FromSeconds(10), null));
+        twin.ApplyReading(ParameterId, 42, At(0));
+        twin.ApplyReading(ParameterId, 42, At(9));
+
+        // Таймер срабатывает в момент 10.5, а измерение, снятое в момент 10, приходит позже.
+        Assert.Equal(0, twin.Tick(At(10.5)));
+        Assert.True(twin.ApplyReading(ParameterId, 43, At(10)));
+
+        Assert.Equal(new[] { At(0), At(10) }, twin.GetParameter(ParameterId).Temporal.History.Select(s => s.Timestamp));
+    }
+
+    [Fact]
     public void Tick_DoesNothingWithoutTimer()
     {
         var twin = Single(new FixationPolicy(null, 0.5));

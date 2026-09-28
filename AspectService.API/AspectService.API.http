@@ -1,6 +1,53 @@
 @AspectService.API_HostAddress = http://localhost:5266
+@twin = pump-01
 
-GET {{AspectService.API_HostAddress}}/weatherforecast/
+### Список двойников
+GET {{AspectService.API_HostAddress}}/api/twins
 Accept: application/json
+
+### Двойник: аспекты, параметры, невязки и оценки
+GET {{AspectService.API_HostAddress}}/api/twins/{{twin}}
+Accept: application/json
+
+### Квалиметрическая оценка
+GET {{AspectService.API_HostAddress}}/api/twins/{{twin}}/quality
+Accept: application/json
+
+### Параметр
+GET {{AspectService.API_HostAddress}}/api/twins/{{twin}}/parameters/active_power
+Accept: application/json
+
+### История параметра (from и to необязательны)
+GET {{AspectService.API_HostAddress}}/api/twins/{{twin}}/parameters/winding_temperature/history
+Accept: application/json
+
+### Значение параметра на заданный момент (подставьте время из истории)
+GET {{AspectService.API_HostAddress}}/api/twins/{{twin}}/parameters/winding_temperature/value?at=2026-09-28T12:00:00Z
+Accept: application/json
+
+### Экспертное значение ve
+PUT {{AspectService.API_HostAddress}}/api/twins/{{twin}}/parameters/voltage/expert
+Content-Type: application/json
+
+{ "value": 380 }
+
+### Критерий оценки
+PUT {{AspectService.API_HostAddress}}/api/twins/{{twin}}/parameters/voltage/criterion
+Content-Type: application/json
+
+{ "warning": 5, "critical": 10, "direction": "Both" }
+
+### Удалить критерий
+DELETE {{AspectService.API_HostAddress}}/api/twins/{{twin}}/parameters/voltage/criterion
+
+### Состояние симулятора
+GET {{AspectService.API_HostAddress}}/api/simulator
+Accept: application/json
+
+### Внедрить неисправность: None, Overload, CoolingFailure, BearingWear, VoltageSensorFailure
+PUT {{AspectService.API_HostAddress}}/api/simulator/fault
+Content-Type: application/json
+
+{ "fault": "Overload" }
 
 ###

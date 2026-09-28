@@ -31,6 +31,11 @@ public sealed class QualimetricModel
 
     public IReadOnlyDictionary<string, QualityCriterion> Criteria => _criteria;
 
+    // Изменяются через ComplexModel, которая проверяет, что параметр существует.
+    internal void SetCriterion(QualityCriterion criterion) => _criteria[criterion.ParameterId] = criterion;
+
+    internal bool RemoveCriterion(string parameterId) => _criteria.Remove(parameterId);
+
     public TwinQuality Evaluate(TwinObject twin)
     {
         var parameters = twin.Parameters.Select(Evaluate).ToList();
