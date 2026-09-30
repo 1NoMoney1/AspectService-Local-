@@ -50,6 +50,53 @@ public class ComplexModelTests
         Assert.Throws<KeyNotFoundException>(() => model.RemoveCriterion("missing"));
     }
 
+    [Fact]
+    public void GetSettings_ReturnsExpertValueAndCriterion()
+    {
+        var model = new ComplexModel(PumpMotor.CreateTwin(), PumpMotor.CreateQualimetry());
+
+        var settings = model.GetSettings("winding_temperature");
+
+        Assert.Equal(80, settings.ExpertValue);
+        Assert.Equal(model.Qualimetric.Criteria["winding_temperature"], settings.Criterion);
+    }
+
+    [Fact]
+    public void ApplySettings_ReplacesExpertValueAndRemovesCriterion()
+    {
+        var model = new ComplexModel(PumpMotor.CreateTwin(), PumpMotor.CreateQualimetry());
+
+        model.ApplySettings("speed", new ParameterSettings(1450, null));
+
+        Assert.Equal(new ParameterSettings(1450, null), model.GetSettings("speed"));
+        Assert.False(model.Qualimetric.Criteria.ContainsKey("speed"));
+    }
+
+    [Fact]
+    public void ApplySettings_InvalidExpertValue_LeavesModelUnchanged()
+    {
+        var model = new ComplexModel(PumpMotor.CreateTwin(), PumpMotor.CreateQualimetry());
+        var before = model.GetSettings("voltage");
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            model.ApplySettings("voltage", new ParameterSettings(1000, new QualityCriterion("voltage", 1, 2))));
+
+        Assert.Equal(before, model.GetSettings("voltage"));
+    }
+
+    [Fact]
+    public void ApplySettings_RejectsForeignCriterionAndMissingParameter()
+    {
+        var model = new ComplexModel(PumpMotor.CreateTwin(), PumpMotor.CreateQualimetry());
+        var before = model.GetSettings("voltage");
+
+        Assert.Throws<ArgumentException>(() =>
+            model.ApplySettings("voltage", new ParameterSettings(390, new QualityCriterion("current", 1, 2))));
+        Assert.Throws<KeyNotFoundException>(() => model.ApplySettings("missing", new ParameterSettings(null, null)));
+
+        Assert.Equal(before, model.GetSettings("voltage"));
+    }
+
     private static QualityStatus Status(ComplexModel model, string parameterId) =>
         model.Evaluate().Parameters.Single(p => p.ParameterId == parameterId).Status;
 }

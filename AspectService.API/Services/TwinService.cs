@@ -43,18 +43,21 @@ public enum IngestionOutcome
 /// <remarks>
 /// В памяти хранится только недавняя история (<see cref="HistoryOptions.MemoryRetention"/>);
 /// запросы за более ранний период дополняются значениями из <see cref="IHistoryStore"/>.
+/// Изменённые через API экспертные значения и критерии сохраняются в <see cref="ITwinSettingsStore"/>.
 /// </remarks>
 public sealed partial class TwinService
 {
     private readonly ITwinRepository _repository;
     private readonly IHistoryStore _store;
+    private readonly ITwinSettingsStore _settings;
     private readonly bool _historyStored;
     private readonly ConcurrentDictionary<string, object> _locks = new();
 
-    public TwinService(ITwinRepository repository, IHistoryStore store, IOptions<HistoryOptions> history)
+    public TwinService(ITwinRepository repository, IHistoryStore store, ITwinSettingsStore settings, IOptions<HistoryOptions> history)
     {
         _repository = repository;
         _store = store;
+        _settings = settings;
         _historyStored = history.Value.Enabled;
     }
 
@@ -83,7 +86,7 @@ public sealed partial class TwinService
             return (inPeriod, history.Count > 0 ? history[0].Timestamp : (DateTimeOffset?)null, parameter.Core.Dimension);
         });
 
-        // Часть периода раньше окна в памяти читается из базы.
+        // Часть периода раньше окна в памяти читается из файлов истории.
         if (_historyStored && (oldestInMemory is null || from is null || from < oldestInMemory))
         {
             var olderTo = oldestInMemory is { } oldest && (to is null || to >= oldest) ? oldest.AddTicks(-1) : to;
@@ -104,7 +107,7 @@ public sealed partial class TwinService
                 parameter.Interpolation, parameter.Core.Dimension);
         });
 
-        // Момент раньше окна в памяти: соседние значения берутся из базы.
+        // Момент раньше окна в памяти: соседние значения берутся из файлов истории.
         if (_historyStored && oldestInMemory is { } oldest && at < oldest)
         {
             var (before, after) = await _store.GetNeighborsAsync(twinId, parameterId, at, cancellationToken);
@@ -116,28 +119,14 @@ public sealed partial class TwinService
     }
 
     public ParameterResponse SetExpertValue(string twinId, string parameterId, double? value) =>
-        Use(twinId, model =>
-        {
-            var parameter = FindParameter(model, parameterId);
-            Validate(() => model.Parametric.SetExpertValue(parameterId, value));
-            return TwinMapper.ToParameter(model, parameter);
-        });
+        ChangeSettings(twinId, parameterId, settings => settings with { ExpertValue = value });
 
     public ParameterResponse SetCriterion(string twinId, string parameterId, double warning, double critical, ThresholdDirection direction) =>
-        Use(twinId, model =>
-        {
-            var parameter = FindParameter(model, parameterId);
-            Validate(() => model.SetCriterion(new QualityCriterion(parameterId, warning, critical, direction)));
-            return TwinMapper.ToParameter(model, parameter);
-        });
+        ChangeSettings(twinId, parameterId,
+            settings => settings with { Criterion = new QualityCriterion(parameterId, warning, critical, direction) });
 
     public ParameterResponse RemoveCriterion(string twinId, string parameterId) =>
-        Use(twinId, model =>
-        {
-            var parameter = FindParameter(model, parameterId);
-            model.RemoveCriterion(parameterId);
-            return TwinMapper.ToParameter(model, parameter);
-        });
+        ChangeSettings(twinId, parameterId, settings => settings with { Criterion = null });
 
     /// <summary>Применяет измерение от устройства к двойнику с тем же идентификатором.</summary>
     public IngestionOutcome Apply(DeviceReading reading)
@@ -186,6 +175,38 @@ public sealed partial class TwinService
     /// <returns>Количество удалённых значений.</returns>
     public int TrimHistory(DateTimeOffset cutoff) =>
         _repository.GetAll().Sum(model => Locked(model, m => m.Parametric.TrimHistory(cutoff)));
+
+    /// <summary>
+    /// Меняет ve или критерий параметра и сохраняет новые настройки в JSON. Если сохранить
+    /// не удалось, модель возвращается к прежним настройкам: состояние в памяти и в файле совпадает.
+    /// </summary>
+    private ParameterResponse ChangeSettings(string twinId, string parameterId, Func<ParameterSettings, ParameterSettings> change) =>
+        Use(twinId, model =>
+        {
+            var parameter = FindParameter(model, parameterId);
+            var previous = model.GetSettings(parameterId);
+            var updated = previous;
+            Validate(() =>
+            {
+                updated = change(previous);
+                model.ApplySettings(parameterId, updated);
+            });
+
+            if (updated != previous)
+            {
+                try
+                {
+                    _settings.Save(model.Id, parameterId, updated);
+                }
+                catch
+                {
+                    model.ApplySettings(parameterId, previous);
+                    throw;
+                }
+            }
+
+            return TwinMapper.ToParameter(model, parameter);
+        });
 
     private T Use<T>(string twinId, Func<ComplexModel, T> action)
     {

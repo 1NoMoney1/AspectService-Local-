@@ -5,8 +5,9 @@ using AspectService.Domain.Model;
 namespace AspectService.Infrastructure.Persistence;
 
 /// <summary>
-/// Хранилище моделей в памяти процесса: состояние и история теряются при перезапуске
-/// (хранение истории в SQLite - шаг 5).
+/// Хранилище моделей в памяти процесса. Модели строятся из JSON-описаний при запуске;
+/// история восстанавливается из <see cref="IHistoryStore"/>, изменённые настройки -
+/// из <see cref="ITwinSettingsStore"/>.
 /// </summary>
 public sealed class InMemoryTwinRepository : ITwinRepository
 {

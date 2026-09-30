@@ -12,8 +12,8 @@ namespace AspectService.API.Tests;
 
 /// <summary>
 /// Экземпляр API со встроенным брокером MQTT на свободном порту, ускоренным симулятором
-/// (показания каждые 50 мс), симулятором Modbus TCP на свободном порту и отдельной базой истории
-/// во временном каталоге. У каждого теста
+/// (показания каждые 50 мс), симулятором Modbus TCP на свободном порту и отдельным каталогом
+/// данных (история и настройки в JSON) во временном каталоге. У каждого теста
 /// свой экземпляр, поэтому тесты не влияют друг на друга.
 /// </summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>
@@ -27,35 +27,39 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
     private readonly int _mqttPort = FreeTcpPort();
     private readonly int _modbusPort = FreeTcpPort();
-    private readonly bool _ownsDatabase;
+    private readonly bool _ownsDataDirectory;
     private readonly IReadOnlyDictionary<string, string?> _settings;
 
-    /// <param name="databasePath">Файл базы истории; если не задан, создаётся временный и удаляется вместе с экземпляром.</param>
+    /// <param name="dataDirectory">Каталог данных; если не задан, создаётся временный и удаляется вместе с экземпляром.</param>
     /// <param name="settings">Дополнительные настройки поверх настроек по умолчанию для тестов.</param>
-    public ApiFactory(string? databasePath = null, IReadOnlyDictionary<string, string?>? settings = null)
+    public ApiFactory(string? dataDirectory = null, IReadOnlyDictionary<string, string?>? settings = null)
     {
-        _ownsDatabase = databasePath is null;
-        DatabasePath = databasePath ?? NewDatabasePath();
+        _ownsDataDirectory = dataDirectory is null;
+        DataDirectory = dataDirectory ?? NewDataDirectory();
         _settings = settings ?? new Dictionary<string, string?>();
     }
 
-    public string DatabasePath { get; }
+    /// <summary>Каталог данных: история в <c>history</c>, изменённые настройки в <c>settings</c>.</summary>
+    public string DataDirectory { get; }
 
-    public static string NewDatabasePath() =>
-        Path.Combine(Path.GetTempPath(), "aspect-api-tests", Guid.NewGuid().ToString("N"), "history.db");
+    public string HistoryDirectory => Path.Combine(DataDirectory, "history");
 
-    public static void DeleteDatabase(string databasePath)
+    public string SettingsDirectory => Path.Combine(DataDirectory, "settings");
+
+    public static string NewDataDirectory() =>
+        Path.Combine(Path.GetTempPath(), "aspect-api-tests", Guid.NewGuid().ToString("N"));
+
+    public static void DeleteDataDirectory(string dataDirectory)
     {
-        var directory = Path.GetDirectoryName(databasePath)!;
-        if (Directory.Exists(directory))
-            Directory.Delete(directory, recursive: true);
+        if (Directory.Exists(dataDirectory))
+            Directory.Delete(dataDirectory, recursive: true);
     }
 
     public override async ValueTask DisposeAsync()
     {
         await base.DisposeAsync();
-        if (_ownsDatabase)
-            DeleteDatabase(DatabasePath);
+        if (_ownsDataDirectory)
+            DeleteDataDirectory(DataDirectory);
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -74,7 +78,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             ["Modbus:Devices:0:Port"] = _modbusPort.ToString(),
             ["Modbus:Devices:0:PollInterval"] = "00:00:00.050",
             ["Modbus:Devices:0:ReconnectDelay"] = "00:00:00.100",
-            ["History:DatabasePath"] = DatabasePath,
+            ["History:Directory"] = HistoryDirectory,
+            ["Twins:SettingsDirectory"] = SettingsDirectory,
             ["History:FlushInterval"] = "00:00:00.200",
         };
         foreach (var (key, value) in _settings)

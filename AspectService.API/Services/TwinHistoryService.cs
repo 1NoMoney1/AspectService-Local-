@@ -11,7 +11,7 @@ namespace AspectService.API.Services;
 /// <item>при запуске загружает в двойники историю за окно <see cref="HistoryOptions.MemoryRetention"/>
 /// (или хотя бы последнее значение), так что состояние восстанавливается после перезапуска;</item>
 /// <item>собирает зафиксированные значения (событие <c>TwinObject.SampleFixed</c>) и пакетами
-/// записывает их в базу;</item>
+/// дописывает их в файлы истории;</item>
 /// <item>после записи удаляет из памяти значения старше окна.</item>
 /// </list>
 /// </summary>
@@ -21,7 +21,7 @@ namespace AspectService.API.Services;
 /// </remarks>
 public sealed class TwinHistoryService : BackgroundService
 {
-    // Если база долго недоступна, самые старые из незаписанных значений отбрасываются.
+    // Если файлы долго недоступны для записи, самые старые из незаписанных значений отбрасываются.
     private const int MaxUnsaved = 100_000;
 
     private readonly ITwinRepository _repository;
@@ -111,7 +111,7 @@ public sealed class TwinHistoryService : BackgroundService
             }
         }
 
-        _logger.LogInformation("История параметров: {Path}, восстановлено значений: {Count}", _options.DatabasePath, restored);
+        _logger.LogInformation("История параметров: {Path}, восстановлено значений: {Count}", _options.Directory, restored);
     }
 
     /// <returns><c>true</c>, если все накопленные значения записаны.</returns>

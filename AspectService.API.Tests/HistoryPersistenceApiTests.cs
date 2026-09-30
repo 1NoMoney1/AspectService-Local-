@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AspectService.API.Contracts;
 
 namespace AspectService.API.Tests;
@@ -9,18 +10,18 @@ public class HistoryPersistenceApiTests
     [Fact]
     public async Task History_And_State_SurviveRestart()
     {
-        var database = ApiFactory.NewDatabasePath();
+        var data = ApiFactory.NewDataDirectory();
         try
         {
             List<SampleResponse> before;
-            await using (var first = new ApiFactory(database))
+            await using (var first = new ApiFactory(data))
             {
                 await first.WaitForAsync<ParameterResponse>(Voltage, p => p.Temporal.HistoryCount >= 2, "два значения в истории");
                 before = (await first.GetAsync<HistoryResponse>($"{Voltage}/history")).Samples.ToList();
             }
 
-            // Второй запуск без симулятора: всё, что есть у двойника, восстановлено из базы.
-            await using var second = new ApiFactory(database, new Dictionary<string, string?> { ["Simulator:Enabled"] = "false" });
+            // Второй запуск без симулятора: всё, что есть у двойника, восстановлено из файлов истории.
+            await using var second = new ApiFactory(data, new Dictionary<string, string?> { ["Simulator:Enabled"] = "false" });
 
             var after = await second.GetAsync<HistoryResponse>($"{Voltage}/history");
             Assert.Equal(before, after.Samples.Take(before.Count));
@@ -36,14 +37,42 @@ public class HistoryPersistenceApiTests
         }
         finally
         {
-            ApiFactory.DeleteDatabase(database);
+            ApiFactory.DeleteDataDirectory(data);
         }
     }
 
     [Fact]
-    public async Task HistoryOlderThanMemoryWindow_IsReadFromDatabase()
+    public async Task HistoryFiles_AreJsonLines_MatchingApi()
     {
-        // Окно в памяти 1 с: всё, что старше, остаётся только в базе.
+        await using var api = new ApiFactory();
+        await api.WaitForAsync<ParameterResponse>(Voltage, p => p.Temporal.HistoryCount >= 2, "два значения в истории");
+
+        // Значения записываются раз в 200 мс; ждём, пока в файле окажутся хотя бы два.
+        var directory = Path.Combine(api.HistoryDirectory, "pump-01", "voltage");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        List<SampleResponse> fromFiles;
+        while (true)
+        {
+            fromFiles = Directory.Exists(directory)
+                ? Directory.GetFiles(directory, "*.jsonl").Order()
+                    .SelectMany(File.ReadAllLines)
+                    .Select(line => JsonSerializer.Deserialize<SampleResponse>(line, ApiFactory.Json)!)
+                    .ToList()
+                : [];
+            if (fromFiles.Count >= 2)
+                break;
+            Assert.False(timeout.IsCancellationRequested, "Не дождались записи истории в файлы");
+            await Task.Delay(100);
+        }
+
+        var history = await api.GetAsync<HistoryResponse>($"{Voltage}/history");
+        Assert.Equal(fromFiles, history.Samples.Take(fromFiles.Count));
+    }
+
+    [Fact]
+    public async Task HistoryOlderThanMemoryWindow_IsReadFromFiles()
+    {
+        // Окно в памяти 1 с: всё, что старше, остаётся только в файлах истории.
         await using var api = new ApiFactory(settings: new Dictionary<string, string?>
         {
             ["History:MemoryRetention"] = "00:00:01",

@@ -81,4 +81,34 @@ public sealed class ComplexModel
         Parametric.GetParameter(parameterId);
         return Qualimetric.RemoveCriterion(parameterId);
     }
+
+    /// <summary>Текущие экспертное значение и критерий оценки параметра.</summary>
+    /// <exception cref="KeyNotFoundException">Параметр не найден.</exception>
+    public ParameterSettings GetSettings(string parameterId)
+    {
+        var parameter = Parametric.GetParameter(parameterId);
+        Qualimetric.Criteria.TryGetValue(parameterId, out var criterion);
+        return new ParameterSettings(parameter.Coupling.ExpertValue, criterion);
+    }
+
+    /// <summary>
+    /// Задаёт экспертное значение и критерий оценки параметра. Если настройки не проходят
+    /// проверку, модель не меняется.
+    /// </summary>
+    /// <exception cref="KeyNotFoundException">Параметр не найден.</exception>
+    /// <exception cref="ArgumentException">ve вне области определения или критерий относится к другому параметру.</exception>
+    public void ApplySettings(string parameterId, ParameterSettings settings)
+    {
+        Parametric.GetParameter(parameterId);
+        if (settings.Criterion is { } criterion && criterion.ParameterId != parameterId)
+            throw new ArgumentException(
+                $"Критерий относится к параметру «{criterion.ParameterId}», а не «{parameterId}».", nameof(settings));
+
+        // ve проверяется первым: если оно не подходит, критерий ещё не изменён.
+        Parametric.SetExpertValue(parameterId, settings.ExpertValue);
+        if (settings.Criterion is { } replacement)
+            Qualimetric.SetCriterion(replacement);
+        else
+            Qualimetric.RemoveCriterion(parameterId);
+    }
 }

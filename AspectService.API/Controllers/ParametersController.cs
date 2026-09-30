@@ -27,7 +27,7 @@ public sealed class ParametersController : ControllerBase
 
     /// <summary>
     /// История значений параметра, зафиксированных по таймеру или при изменении больше Δ_min.
-    /// Значения старше окна в памяти читаются из базы истории.
+    /// Значения старше окна в памяти читаются из файлов истории.
     /// </summary>
     /// <param name="twinId">Идентификатор двойника.</param>
     /// <param name="parameterId">Идентификатор параметра.</param>
@@ -58,7 +58,7 @@ public sealed class ParametersController : ControllerBase
         CancellationToken cancellationToken) =>
         _twins.GetValueAtAsync(twinId, parameterId, at, cancellationToken);
 
-    /// <summary>Задаёт экспертное значение ve.</summary>
+    /// <summary>Задаёт экспертное значение ve. Изменение записывается в JSON и действует после перезапуска.</summary>
     /// <param name="twinId">Идентификатор двойника.</param>
     /// <param name="parameterId">Идентификатор параметра.</param>
     /// <param name="request">Новое значение; null сбрасывает ve.</param>
@@ -68,7 +68,7 @@ public sealed class ParametersController : ControllerBase
     public ParameterResponse SetExpertValue(string twinId, string parameterId, ExpertValueRequest request) =>
         _twins.SetExpertValue(twinId, parameterId, request.Value);
 
-    /// <summary>Задаёт или заменяет критерий квалиметрической оценки.</summary>
+    /// <summary>Задаёт или заменяет критерий квалиметрической оценки. Изменение сохраняется в JSON.</summary>
     /// <param name="twinId">Идентификатор двойника.</param>
     /// <param name="parameterId">Идентификатор параметра.</param>
     /// <param name="request">Пороги в единицах невязки и направление отклонения.</param>
@@ -78,7 +78,7 @@ public sealed class ParametersController : ControllerBase
     public ParameterResponse SetCriterion(string twinId, string parameterId, CriterionRequest request) =>
         _twins.SetCriterion(twinId, parameterId, request.Warning!.Value, request.Critical!.Value, request.Direction);
 
-    /// <summary>Удаляет критерий: параметр проверяется только на область определения.</summary>
+    /// <summary>Удаляет критерий: параметр проверяется только на область определения. Изменение сохраняется в JSON.</summary>
     /// <param name="twinId">Идентификатор двойника.</param>
     /// <param name="parameterId">Идентификатор параметра.</param>
     [HttpDelete("criterion")]
