@@ -1,7 +1,8 @@
 using System.Reflection;
 using System.Text.Json.Serialization;
+using AspectService.API.Distributed;
 using AspectService.API.Services;
-using AspectService.Infrastructure;
+using AspectService.Infrastructure.Distributed;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -26,30 +27,28 @@ builder.Services.AddSwaggerGen(options =>
     options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, $"{Assembly.GetExecutingAssembly().GetName().Name}.xml"));
 });
 
-// Хранилище двойников, история и настройки в JSON-файлах, адаптеры MQTT и Modbus TCP, встроенный брокер и симуляторы двигателей.
-builder.Services.AddAspectInfrastructure(builder.Configuration);
-builder.Services.AddSingleton<TwinService>();
-
-// Порядок важен: история восстанавливается до начала приёма измерений.
-builder.Services.AddHostedService<TwinHistoryService>();
-builder.Services.AddHostedService<TwinIngestionService>();
+// Состав процесса зависит от роли (Node:Role): монолит со всеми частями или одна часть
+// распределённой системы - узел двойников, архив истории, API-шлюз и т. д.
+var role = builder.AddNodeRole();
 
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
 app.UseExceptionHandler();
 
-if (app.Environment.IsDevelopment())
+if (app.Environment.IsDevelopment() && role.HasTwinApi())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
 }
 
-app.UseHttpsRedirection();
+// Узлы распределённой системы обращаются друг к другу по HTTP внутри своей сети.
+if (role == NodeRole.Monolith)
+    app.UseHttpsRedirection();
 
 app.UseAuthorization();
 
-app.MapControllers();
+app.MapNodeRole(role);
 
 app.Run();
 

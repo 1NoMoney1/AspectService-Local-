@@ -12,6 +12,12 @@ public sealed class MqttOptions
     /// <summary>Начало топика: <c>{TopicPrefix}/{deviceId}/{aspectId}/{parameterId}</c>.</summary>
     public string TopicPrefix { get; set; } = "aspect/devices";
 
+    /// <summary>
+    /// Устройства, измерения которых принимает адаптер MQTT; пустой список - все устройства.
+    /// Узел двойников распределённой системы подписывается только на свои устройства.
+    /// </summary>
+    public List<string> Devices { get; set; } = [];
+
     /// <summary>Пауза между попытками подключения к брокеру.</summary>
     public TimeSpan ReconnectDelay { get; set; } = TimeSpan.FromSeconds(5);
 

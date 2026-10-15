@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using AspectService.Domain.Abstractions;
+using AspectService.Domain.Model.Temporal;
 using AspectService.Infrastructure.Persistence;
 using Microsoft.Extensions.Options;
 
@@ -18,13 +19,18 @@ namespace AspectService.API.Services;
 /// <remarks>
 /// Регистрируется раньше <see cref="TwinIngestionService"/>: история восстанавливается до приёма
 /// первых измерений, а при остановке последние значения записываются уже после остановки приёма.
+/// Обрабатываются только двойники, которые ведёт процесс: историю реплик сохраняют их узлы.
+/// В распределённом режиме хранилище - архив истории на другом узле; если он ещё не запущен,
+/// восстановление повторяется несколько раз, а затем двойники начинают работу без истории.
 /// </remarks>
 public sealed class TwinHistoryService : BackgroundService
 {
     // Если файлы долго недоступны для записи, самые старые из незаписанных значений отбрасываются.
     private const int MaxUnsaved = 100_000;
 
-    private readonly ITwinRepository _repository;
+    private const int RestoreAttempts = 5;
+    private static readonly TimeSpan FirstRestoreRetryDelay = TimeSpan.FromSeconds(1);
+
     private readonly TwinService _twins;
     private readonly IHistoryStore _store;
     private readonly HistoryOptions _options;
@@ -34,14 +40,12 @@ public sealed class TwinHistoryService : BackgroundService
     private readonly List<HistoryRecord> _unsaved = new();
 
     public TwinHistoryService(
-        ITwinRepository repository,
         TwinService twins,
         IHistoryStore store,
         IOptions<HistoryOptions> options,
         TimeProvider timeProvider,
         ILogger<TwinHistoryService> logger)
     {
-        _repository = repository;
         _twins = twins;
         _store = store;
         _options = options.Value;
@@ -59,7 +63,7 @@ public sealed class TwinHistoryService : BackgroundService
 
         await RestoreAsync(cancellationToken);
 
-        foreach (var model in _repository.GetAll())
+        foreach (var model in _twins.OwnedModels)
         {
             var twinId = model.Id;
             model.Parametric.SampleFixed += (parameter, sample) =>
@@ -90,10 +94,37 @@ public sealed class TwinHistoryService : BackgroundService
 
     private async Task RestoreAsync(CancellationToken cancellationToken)
     {
-        var from = _timeProvider.GetUtcNow() - _options.MemoryRetention;
-        var restored = 0;
+        var delay = FirstRestoreRetryDelay;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                var restored = await RestoreOnceAsync(cancellationToken);
+                _logger.LogInformation("История параметров: {Store}, восстановлено значений: {Count}", _store, restored);
+                return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && attempt < RestoreAttempts)
+            {
+                _logger.LogWarning("История не восстановлена (попытка {Attempt}): {Error}. Повтор через {Delay}", attempt, ex.Message, delay);
+                await Task.Delay(delay, _timeProvider, cancellationToken);
+                delay *= 2;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError("История не восстановлена: {Error}. Двойники начинают работу без неё", ex.Message);
+                return;
+            }
+        }
+    }
 
-        foreach (var model in _repository.GetAll())
+    /// <summary>Сначала читает всю историю, затем загружает её в двойники, чтобы повтор после ошибки чтения был безопасен.</summary>
+    /// <returns>Количество восстановленных значений.</returns>
+    private async Task<int> RestoreOnceAsync(CancellationToken cancellationToken)
+    {
+        var from = _timeProvider.GetUtcNow() - _options.MemoryRetention;
+        var loaded = new List<(string TwinId, string ParameterId, IReadOnlyList<ParameterSample> Samples)>();
+
+        foreach (var model in _twins.OwnedModels)
         {
             foreach (var parameter in model.Parametric.Parameters)
             {
@@ -103,15 +134,15 @@ public sealed class TwinHistoryService : BackgroundService
                 if (samples.Count == 0 && (await _store.GetNeighborsAsync(model.Id, parameter.Id, from, cancellationToken)).Before is { } last)
                     samples = [last];
 
-                if (samples.Count == 0)
-                    continue;
-
-                _twins.RestoreHistory(model.Id, parameter.Id, samples);
-                restored += samples.Count;
+                if (samples.Count > 0)
+                    loaded.Add((model.Id, parameter.Id, samples));
             }
         }
 
-        _logger.LogInformation("История параметров: {Path}, восстановлено значений: {Count}", _options.Directory, restored);
+        foreach (var (twinId, parameterId, samples) in loaded)
+            _twins.RestoreHistory(twinId, parameterId, samples);
+
+        return loaded.Sum(l => l.Samples.Count);
     }
 
     /// <returns><c>true</c>, если все накопленные значения записаны.</returns>

@@ -1,6 +1,25 @@
-# Внешний брокер MQTT для разработки. Сервису при этом нужен параметр Mqtt:EmbeddedBroker=false.
-# Порт опубликован только на 127.0.0.1; чтобы подключить устройство из локальной сети,
+# Без профиля поднимается только брокер Mosquitto - для монолита с внешним брокером
+# (сервису нужен параметр Mqtt:EmbeddedBroker=false):
+#   docker compose up -d
+#
+# Распределённый режим: каждая роль - отдельный контейнер из одного образа, связь между ними -
+# только через брокер MQTT и REST API узлов. API-шлюз и Swagger - http://localhost:5266/swagger:
+#   docker compose --profile distributed up -d --build
+#
+# Порт брокера опубликован только на 127.0.0.1; чтобы подключить устройство из локальной сети,
 # замените "127.0.0.1:1883:1883" на "1883:1883".
+
+x-node: &node
+  image: aspectservice:local
+  build: .
+  restart: unless-stopped
+  depends_on: [mosquitto]
+  profiles: [distributed]
+
+x-environment: &environment
+  Mqtt__Host: mosquitto
+  Mqtt__Port: "1883"
+
 services:
   mosquitto:
     image: eclipse-mosquitto:2
@@ -9,3 +28,99 @@ services:
     volumes:
       - ./deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
     restart: unless-stopped
+
+  # Устройства: двигатель pump-01 публикует показания по MQTT.
+  device-pump-01:
+    <<: *node
+    environment:
+      <<: *environment
+      Node__Role: Devices
+      Node__Id: device-pump-01
+      ModbusSimulator__Enabled: "false"
+
+  # Двигатель pump-02 с контроллером Modbus TCP: только отвечает на опрос регистров.
+  device-pump-02:
+    <<: *node
+    environment:
+      <<: *environment
+      Node__Role: Devices
+      Node__Id: device-pump-02
+      Simulator__Enabled: "false"
+      ModbusSimulator__BindAddress: 0.0.0.0
+
+  # Шлюз сбора (edge): опрашивает pump-02 по Modbus TCP и публикует значения в MQTT.
+  modbus-gateway:
+    <<: *node
+    depends_on: [mosquitto, device-pump-02]
+    environment:
+      <<: *environment
+      Node__Role: ModbusGateway
+      Node__Id: modbus-gateway
+      Modbus__Devices__0__Host: device-pump-02
+
+  # Архив истории: зафиксированные значения всех двойников в JSON Lines.
+  history:
+    <<: *node
+    environment:
+      <<: *environment
+      Node__Role: History
+      Node__Id: history
+    volumes:
+      - history-data:/app/data
+
+  # Узлы двойников: каждый ведёт свой двойник, станция - по репликам насосов.
+  twin-pump-01:
+    <<: *node
+    depends_on: [mosquitto, history]
+    environment:
+      <<: *environment
+      Node__Role: Twins
+      Node__Id: twin-pump-01
+      Node__Twins__0: pump-01
+      Node__Url: http://twin-pump-01:8080
+      Node__HistoryUrl: http://history:8080
+    volumes:
+      - twin-pump-01-data:/app/data
+
+  twin-pump-02:
+    <<: *node
+    depends_on: [mosquitto, history]
+    environment:
+      <<: *environment
+      Node__Role: Twins
+      Node__Id: twin-pump-02
+      Node__Twins__0: pump-02
+      Node__Url: http://twin-pump-02:8080
+      Node__HistoryUrl: http://history:8080
+    volumes:
+      - twin-pump-02-data:/app/data
+
+  twin-station-01:
+    <<: *node
+    depends_on: [mosquitto, history]
+    environment:
+      <<: *environment
+      Node__Role: Twins
+      Node__Id: twin-station-01
+      Node__Twins__0: station-01
+      Node__Url: http://twin-station-01:8080
+      Node__HistoryUrl: http://history:8080
+    volumes:
+      - twin-station-01-data:/app/data
+
+  # API-шлюз: единый REST API и Swagger для всей системы.
+  gateway:
+    <<: *node
+    environment:
+      <<: *environment
+      ASPNETCORE_ENVIRONMENT: Development
+      Node__Role: Gateway
+      Node__Id: gateway
+    ports:
+      - "5266:8080"
+
+volumes:
+  history-data:
+  twin-pump-01-data:
+  twin-pump-02-data:
+  twin-station-01-data:

@@ -9,8 +9,8 @@ public static class MqttTopics
     public static string Build(string prefix, string deviceId, string aspectId, string parameterId) =>
         $"{Normalize(prefix)}/{deviceId}/{aspectId}/{parameterId}";
 
-    /// <summary>Фильтр подписки на все параметры всех устройств.</summary>
-    public static string Filter(string prefix) => $"{Normalize(prefix)}/+/+/+";
+    /// <summary>Фильтр подписки на все параметры всех устройств или одного устройства.</summary>
+    public static string Filter(string prefix, string deviceId = "+") => $"{Normalize(prefix)}/{deviceId}/+/+";
 
     public static bool TryParse(string prefix, string topic, out string deviceId, out string aspectId, out string parameterId)
     {

@@ -39,6 +39,29 @@ public class HistoryLifecycleTests
     }
 
     [Fact]
+    public void ValueAccepted_IsRaisedForEveryAcceptedValueIncludingComputed()
+    {
+        var twin = Single(new FixationPolicy(TimeSpan.FromSeconds(10), 0.5));
+        var accepted = new List<(string ParameterId, ParameterSample Sample)>();
+        twin.ValueAccepted += (parameter, sample) => accepted.Add((parameter.Id, sample));
+
+        twin.ApplyReading(ParameterId, 10, At(0));
+        twin.ApplyReading(ParameterId, 10.2, At(1));
+        twin.ApplyReading(ParameterId, 9, At(0)); // устаревшее значение не принимается
+        twin.Tick(At(12));                         // фиксация по таймеру не приносит нового значения
+
+        Assert.Equal(
+            new[] { (ParameterId, new ParameterSample(At(0), 10)), (ParameterId, new ParameterSample(At(1), 10.2)) },
+            accepted);
+
+        var pump = PumpMotor.CreateTwin();
+        var computed = new List<string>();
+        pump.ValueAccepted += (parameter, _) => computed.Add(parameter.Id);
+        PumpMotor.ApplyNominal(pump, PumpMotor.T0);
+        Assert.Contains("active_power", computed);
+    }
+
+    [Fact]
     public void RestoreHistory_MakesLastValueCurrent()
     {
         var twin = PumpMotor.CreateTwin();

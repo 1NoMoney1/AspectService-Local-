@@ -54,4 +54,8 @@ Content-Type: application/json
 
 { "fault": "Overload" }
 
+### Узлы системы: в монолите - сам процесс, в API-шлюзе - все узлы распределённой системы
+GET {{AspectService.API_HostAddress}}/api/nodes
+Accept: application/json
+
 ###

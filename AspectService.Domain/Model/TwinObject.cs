@@ -153,6 +153,13 @@ public sealed class TwinObject
     /// </summary>
     public event Action<Parameter, ParameterSample>? SampleFixed;
 
+    /// <summary>
+    /// Параметр принял новое значение vm: измеренное или вычисленное оператором Eval. Возникает
+    /// при каждом принятом значении, а не только при фиксации; по нему узел публикует состояние двойника.
+    /// Вызывается синхронно, внутри операции, которая изменила объект.
+    /// </summary>
+    public event Action<Parameter, ParameterSample>? ValueAccepted;
+
     /// <summary>Срабатывание таймера фиксации для всех параметров объекта.</summary>
     /// <returns>Количество параметров, значения которых зафиксированы.</returns>
     public int Tick(DateTimeOffset now)
@@ -187,10 +194,13 @@ public sealed class TwinObject
     private bool Accept(Parameter parameter, double value, DateTimeOffset timestamp)
     {
         var acceptance = parameter.Accept(value, timestamp);
+        if (acceptance == Acceptance.Stale)
+            return false;
+
         if (acceptance == Acceptance.Fixed)
             SampleFixed?.Invoke(parameter, parameter.Temporal.History[^1]);
-
-        return acceptance != Acceptance.Stale;
+        ValueAccepted?.Invoke(parameter, new ParameterSample(timestamp, value));
+        return true;
     }
 
     /// <summary>

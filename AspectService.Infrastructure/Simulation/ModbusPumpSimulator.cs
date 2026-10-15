@@ -18,6 +18,12 @@ public sealed class ModbusSimulatorOptions
     /// <summary>Порт сервера; стандартный порт Modbus 502 требует прав администратора.</summary>
     public int Port { get; set; } = 5020;
 
+    /// <summary>
+    /// Адрес, на котором сервер принимает подключения: по умолчанию только локальные.
+    /// В контейнере распределённой системы - <c>0.0.0.0</c>, чтобы его мог опрашивать шлюз Modbus.
+    /// </summary>
+    public string BindAddress { get; set; } = "127.0.0.1";
+
     public byte UnitId { get; set; } = 1;
 
     /// <summary>Период обновления регистров.</summary>
@@ -27,7 +33,7 @@ public sealed class ModbusSimulatorOptions
 }
 
 /// <summary>
-/// Симулируемый двигатель с контроллером Modbus TCP: сервер на локальном адресе, регистры
+/// Симулируемый двигатель с контроллером Modbus TCP: сервер Modbus TCP, регистры
 /// которого (<see cref="PumpMotorRegisterMap"/>) обновляются показаниями <see cref="PumpMotorModel"/>.
 /// В отличие от MQTT, данные не отправляются, а читаются адаптером по запросу.
 /// </summary>
@@ -79,7 +85,7 @@ public sealed class ModbusPumpSimulator : BackgroundService, ISimulatedDevice
         }
 
         // Регистры заполняются до запуска сервера, чтобы первый же опрос не прочитал нули.
-        _server = new ModbusTcpServer(IPAddress.Loopback, _options.Port, _options.UnitId, PumpMotorRegisterMap.RegisterCount);
+        _server = new ModbusTcpServer(IPAddress.Parse(_options.BindAddress), _options.Port, _options.UnitId, PumpMotorRegisterMap.RegisterCount);
         UpdateRegisters();
         _server.Start();
         _logger.LogInformation("Симулятор {DeviceId}: сервер Modbus TCP на порту {Port}", DeviceId, _server.Port);

@@ -364,3 +364,4 @@ FodyWeavers.xsd
 
 # База истории параметров цифрового двойника (SQLite)
 AspectService.API/data/
+deploy/logs/

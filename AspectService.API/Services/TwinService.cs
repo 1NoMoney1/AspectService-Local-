@@ -5,6 +5,7 @@ using AspectService.Domain.Abstractions;
 using AspectService.Domain.Model;
 using AspectService.Domain.Model.Qualimetry;
 using AspectService.Domain.Model.Temporal;
+using AspectService.Infrastructure.Distributed;
 using AspectService.Infrastructure.Persistence;
 using Microsoft.Extensions.Options;
 
@@ -35,6 +36,9 @@ public enum IngestionOutcome
     InvalidValue,
 }
 
+/// <summary>Текущее значение и настройки параметра - то, что узел публикует о своём двойнике.</summary>
+public sealed record ParameterState(string ParameterId, ParameterSample? Current, ParameterSettings Settings);
+
 /// <summary>
 /// Единая точка доступа к двойникам для API и приёма измерений. Модели не потокобезопасны,
 /// поэтому любое обращение к модели выполняется под её блокировкой, а наружу отдаются
@@ -44,25 +48,52 @@ public enum IngestionOutcome
 /// В памяти хранится только недавняя история (<see cref="HistoryOptions.MemoryRetention"/>);
 /// запросы за более ранний период дополняются значениями из <see cref="IHistoryStore"/>.
 /// Изменённые через API экспертные значения и критерии сохраняются в <see cref="ITwinSettingsStore"/>.
+/// <para>
+/// На узле распределённой системы API и измерения устройств касаются только своих двойников
+/// (<see cref="TwinOwnership"/>); реплики подсистем меняются только сообщениями от их узлов
+/// (<see cref="ApplyReplica"/>, <see cref="ApplyReplicaSettings"/>).
+/// </para>
 /// </remarks>
-public sealed partial class TwinService
+public sealed partial class TwinService : ITwinService
 {
     private readonly ITwinRepository _repository;
     private readonly IHistoryStore _store;
     private readonly ITwinSettingsStore _settings;
+    private readonly TwinOwnership _ownership;
     private readonly bool _historyStored;
     private readonly ConcurrentDictionary<string, object> _locks = new();
 
-    public TwinService(ITwinRepository repository, IHistoryStore store, ITwinSettingsStore settings, IOptions<HistoryOptions> history)
+    public TwinService(
+        ITwinRepository repository,
+        IHistoryStore store,
+        ITwinSettingsStore settings,
+        TwinOwnership ownership,
+        IOptions<HistoryOptions> history)
     {
         _repository = repository;
         _store = store;
         _settings = settings;
+        _ownership = ownership;
         _historyStored = history.Value.Enabled;
     }
 
+    /// <summary>
+    /// Настройки параметра изменены через API и сохранены: идентификаторы двойника и параметра, новые настройки.
+    /// Вызывается под блокировкой модели, поэтому обработчик должен быть быстрым.
+    /// </summary>
+    public event Action<string, string, ParameterSettings>? SettingsChanged;
+
+    /// <summary>
+    /// Двойники, которые ведёт процесс. Структура модели после загрузки не меняется; состояние
+    /// модели читается и меняется только через методы сервиса, под блокировкой.
+    /// </summary>
+    public IReadOnlyList<ComplexModel> OwnedModels => _repository.GetAll().Where(m => _ownership.Owns(m.Id)).ToList();
+
+    /// <summary>Реплики подсистем, которые ведут другие узлы.</summary>
+    public IReadOnlyList<string> ReplicaIds => _repository.GetAll().Where(m => !_ownership.Owns(m.Id)).Select(m => m.Id).ToList();
+
     public IReadOnlyList<TwinSummaryResponse> GetTwins() =>
-        _repository.GetAll().Select(model => Locked(model, TwinMapper.ToSummary)).ToList();
+        OwnedModels.Select(model => Locked(model, TwinMapper.ToSummary)).ToList();
 
     public TwinResponse GetTwin(string twinId) => Use(twinId, TwinMapper.ToTwin);
 
@@ -131,7 +162,7 @@ public sealed partial class TwinService
     /// <summary>Применяет измерение от устройства к двойнику с тем же идентификатором.</summary>
     public IngestionOutcome Apply(DeviceReading reading)
     {
-        if (_repository.Find(reading.DeviceId) is not { } model)
+        if (_repository.Find(reading.DeviceId) is not { } model || !_ownership.Owns(model.Id))
             return IngestionOutcome.UnknownTwin;
 
         return Locked(model, m =>
@@ -155,6 +186,61 @@ public sealed partial class TwinService
             }
         });
     }
+
+    /// <summary>
+    /// Применяет к реплике значение параметра, полученное от узла-владельца: измеренное или вычисленное им.
+    /// Изменение реплики пересчитывает Eval её надсистемы на этом узле.
+    /// </summary>
+    public IngestionOutcome ApplyReplica(string twinId, string parameterId, double value, DateTimeOffset timestamp)
+    {
+        if (_ownership.Owns(twinId) || _repository.Find(twinId) is not { } model)
+            return IngestionOutcome.UnknownTwin;
+
+        return Locked(model, m =>
+        {
+            if (!m.Parametric.TryGetParameter(parameterId, out _))
+                return IngestionOutcome.UnknownParameter;
+
+            try
+            {
+                return m.Parametric.ApplyReading(parameterId, value, timestamp) ? IngestionOutcome.Applied : IngestionOutcome.Stale;
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                return IngestionOutcome.InvalidValue;
+            }
+        });
+    }
+
+    /// <summary>Применяет к реплике ve и критерий параметра, заданные на узле-владельце.</summary>
+    /// <returns><c>false</c>, если реплики или параметра нет либо настройки не подходят к модели.</returns>
+    public bool ApplyReplicaSettings(string twinId, string parameterId, ParameterSettings settings)
+    {
+        if (_ownership.Owns(twinId) || _repository.Find(twinId) is not { } model)
+            return false;
+
+        return Locked(model, m =>
+        {
+            try
+            {
+                m.ApplySettings(parameterId, settings);
+                return true;
+            }
+            catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException)
+            {
+                return false;
+            }
+        });
+    }
+
+    /// <summary>Текущие значения и настройки всех параметров своего двойника.</summary>
+    public IReadOnlyList<ParameterState> GetState(string twinId) =>
+        Use(twinId, model => model.Parametric.Parameters
+            .Select(p => new ParameterState(p.Id, p.Temporal.Current, model.GetSettings(p.Id)))
+            .ToList());
+
+    /// <summary>Общая оценка своего двойника.</summary>
+    public QualityStatus GetStatus(string twinId) => Use(twinId, model => model.Evaluate().Status);
 
     /// <summary>Срабатывание таймера фиксации для всех двойников.</summary>
     public void Tick(DateTimeOffset now)
@@ -203,6 +289,8 @@ public sealed partial class TwinService
                     model.ApplySettings(parameterId, previous);
                     throw;
                 }
+
+                SettingsChanged?.Invoke(model.Id, parameterId, updated);
             }
 
             return TwinMapper.ToParameter(model, parameter);
@@ -210,7 +298,9 @@ public sealed partial class TwinService
 
     private T Use<T>(string twinId, Func<ComplexModel, T> action)
     {
-        var model = _repository.Find(twinId) ?? throw new TwinNotFoundException($"Двойник «{twinId}» не найден.");
+        // Реплики подсистем видны только этому узлу: через API к ним не обращаются.
+        if (_repository.Find(twinId) is not { } model || !_ownership.Owns(model.Id))
+            throw new TwinNotFoundException($"Двойник «{twinId}» не найден.");
         return Locked(model, action);
     }
 
@@ -244,6 +334,33 @@ public sealed partial class TwinService
             throw new TwinValidationException(ParameterSuffix().Replace(firstLine, ""));
         }
     }
+
+    Task<IReadOnlyList<TwinSummaryResponse>> ITwinService.GetTwinsAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(GetTwins());
+
+    Task<TwinResponse> ITwinService.GetTwinAsync(string twinId, CancellationToken cancellationToken) =>
+        Task.FromResult(GetTwin(twinId));
+
+    Task<TwinQualityResponse> ITwinService.GetQualityAsync(string twinId, CancellationToken cancellationToken) =>
+        Task.FromResult(GetQuality(twinId));
+
+    Task<ParameterResponse> ITwinService.GetParameterAsync(string twinId, string parameterId, CancellationToken cancellationToken) =>
+        Task.FromResult(GetParameter(twinId, parameterId));
+
+    Task<ParameterResponse> ITwinService.SetExpertValueAsync(string twinId, string parameterId, double? value, CancellationToken cancellationToken) =>
+        Task.FromResult(SetExpertValue(twinId, parameterId, value));
+
+    Task<ParameterResponse> ITwinService.SetCriterionAsync(
+        string twinId,
+        string parameterId,
+        double warning,
+        double critical,
+        ThresholdDirection direction,
+        CancellationToken cancellationToken) =>
+        Task.FromResult(SetCriterion(twinId, parameterId, warning, critical, direction));
+
+    Task<ParameterResponse> ITwinService.RemoveCriterionAsync(string twinId, string parameterId, CancellationToken cancellationToken) =>
+        Task.FromResult(RemoveCriterion(twinId, parameterId));
 
     [GeneratedRegex(@"\s*\(Parameter '[^']*'\)$")]
     private static partial Regex ParameterSuffix();

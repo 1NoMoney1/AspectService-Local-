@@ -42,6 +42,8 @@ public sealed class JsonHistoryStore : IHistoryStore
     /// <summary>Корневой каталог истории.</summary>
     public string RootDirectory { get; }
 
+    public override string ToString() => RootDirectory;
+
     /// <summary>Строк, пропущенных при чтении как повреждённые (с момента создания экземпляра).</summary>
     public int SkippedLines { get; private set; }
 

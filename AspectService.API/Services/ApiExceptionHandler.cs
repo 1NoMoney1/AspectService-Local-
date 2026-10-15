@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Diagnostics;
 
 namespace AspectService.API.Services;
 
-/// <summary>Преобразует ошибки сервиса двойников в ответы ProblemDetails (404 и 400).</summary>
+/// <summary>Преобразует ошибки сервиса двойников в ответы ProblemDetails (404, 400 и 503).</summary>
 public sealed class ApiExceptionHandler : IExceptionHandler
 {
     private readonly IProblemDetailsService _problemDetails;
@@ -18,6 +18,7 @@ public sealed class ApiExceptionHandler : IExceptionHandler
         {
             TwinNotFoundException => (StatusCodes.Status404NotFound, "Не найдено"),
             TwinValidationException => (StatusCodes.Status400BadRequest, "Некорректный запрос"),
+            TwinUnavailableException => (StatusCodes.Status503ServiceUnavailable, "Узел недоступен"),
             _ => (0, null),
         };
         if (status == 0)

@@ -10,28 +10,35 @@ namespace AspectService.API.Controllers;
 [Produces("application/json")]
 public sealed class TwinsController : ControllerBase
 {
-    private readonly TwinService _twins;
+    private readonly ITwinService _twins;
 
-    public TwinsController(TwinService twins)
+    public TwinsController(ITwinService twins)
     {
         _twins = twins;
     }
 
     /// <summary>Список двойников с общей оценкой.</summary>
     [HttpGet]
-    public IReadOnlyList<TwinSummaryResponse> GetTwins() => _twins.GetTwins();
+    public Task<IReadOnlyList<TwinSummaryResponse>> GetTwins(CancellationToken cancellationToken) =>
+        _twins.GetTwinsAsync(cancellationToken);
 
     /// <summary>Двойник: аспекты, параметры, текущие значения, невязки и оценки.</summary>
     /// <param name="twinId">Идентификатор двойника, например pump-01.</param>
+    /// <param name="cancellationToken">Отмена запроса.</param>
     [HttpGet("{twinId}")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public TwinResponse GetTwin(string twinId) => _twins.GetTwin(twinId);
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public Task<TwinResponse> GetTwin(string twinId, CancellationToken cancellationToken) =>
+        _twins.GetTwinAsync(twinId, cancellationToken);
 
     /// <summary>Квалиметрическая оценка двойника по всем параметрам.</summary>
     /// <param name="twinId">Идентификатор двойника.</param>
+    /// <param name="cancellationToken">Отмена запроса.</param>
     [HttpGet("{twinId}/quality")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public TwinQualityResponse GetQuality(string twinId) => _twins.GetQuality(twinId);
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public Task<TwinQualityResponse> GetQuality(string twinId, CancellationToken cancellationToken) =>
+        _twins.GetQualityAsync(twinId, cancellationToken);
 }

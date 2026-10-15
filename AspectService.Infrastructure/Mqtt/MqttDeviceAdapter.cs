@@ -68,9 +68,13 @@ public sealed class MqttDeviceAdapter : IDeviceAdapter
             .WithCleanSession()
             .WithTimeout(TimeSpan.FromSeconds(10))
             .Build();
-        var subscribeOptions = factory.CreateSubscribeOptionsBuilder()
-            .WithTopicFilter(filter => filter.WithTopic(MqttTopics.Filter(_options.TopicPrefix)))
-            .Build();
+        var filters = _options.Devices.Count > 0
+            ? _options.Devices.Select(device => MqttTopics.Filter(_options.TopicPrefix, device)).ToList()
+            : [MqttTopics.Filter(_options.TopicPrefix)];
+        var subscribeBuilder = factory.CreateSubscribeOptionsBuilder();
+        foreach (var topicFilter in filters)
+            subscribeBuilder.WithTopicFilter(filter => filter.WithTopic(topicFilter));
+        var subscribeOptions = subscribeBuilder.Build();
 
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -82,7 +86,7 @@ public sealed class MqttDeviceAdapter : IDeviceAdapter
                     await client.SubscribeAsync(subscribeOptions, cancellationToken);
                     _logger.LogInformation(
                         "Подключено к брокеру MQTT {Host}:{Port}, подписка на {Filter}",
-                        _options.Host, _options.Port, MqttTopics.Filter(_options.TopicPrefix));
+                        _options.Host, _options.Port, string.Join(", ", filters));
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {

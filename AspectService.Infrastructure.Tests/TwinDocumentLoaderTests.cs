@@ -88,6 +88,45 @@ public class TwinDocumentLoaderTests
         Assert.Equal(QualityStatus.Normal, station.Evaluate().Status);
     }
 
+    [Fact]
+    public void LoadDirectory_ForStationNode_BuildsPumpsAsReplicas()
+    {
+        var models = TwinDocumentLoader.LoadDirectory(TwinsDirectory, ["station-01"]).ToDictionary(m => m.Id);
+
+        Assert.Equal(new[] { "pump-01", "pump-02", "station-01" }, models.Keys);
+        var station = models["station-01"];
+        Assert.Equal(ParameterKind.Secondary, station.Parametric.GetParameter("total_power").Kind);
+
+        // Реплика: те же параметры, ve и критерии, но формулы не вычисляются - значения приходят от узла насоса.
+        var replica = models["pump-01"];
+        Assert.All(replica.Parametric.Parameters, p => Assert.Equal(ParameterKind.Primary, p.Kind));
+        Assert.Equal(12.3, replica.Parametric.GetParameter("active_power").Coupling.ExpertValue);
+        Assert.Equal(7, replica.Qualimetric.Criteria.Count);
+        Assert.Same(station.Parametric, replica.Parametric.Parent);
+
+        // Значения, вычисленные узлами насосов, пересчитывают станцию на её узле.
+        models["pump-01"].Parametric.ApplyReading("active_power", 12, T0);
+        models["pump-02"].Parametric.ApplyReading("active_power", 13, T0);
+        Assert.Equal(25, station.Parametric.GetParameter("total_power").Coupling.MeasuredValue!.Value, 9);
+    }
+
+    [Fact]
+    public void LoadDirectory_ForPumpNode_SkipsUnrelatedTwins()
+    {
+        var pump = Assert.Single(TwinDocumentLoader.LoadDirectory(TwinsDirectory, ["pump-01"]));
+
+        Assert.Equal("pump-01", pump.Id);
+        Assert.Null(pump.Parametric.Parent);
+        Assert.Equal(ParameterKind.Secondary, pump.Parametric.GetParameter("active_power").Kind);
+    }
+
+    [Fact]
+    public void LoadDirectory_ReportsUnknownOwnedTwin()
+    {
+        var error = Assert.Throws<TwinConfigurationException>(() => TwinDocumentLoader.LoadDirectory(TwinsDirectory, ["pump-09"]));
+        Assert.Contains("«pump-09»", error.Message);
+    }
+
     [Theory]
     [InlineData("""{ "id": "s", "subsystems": [ "missing" ] }""", "подсистема «missing» не описана")]
     [InlineData("""{ "id": "s", "subsystems": [ "s" ] }""", "циклическая ссылка")]

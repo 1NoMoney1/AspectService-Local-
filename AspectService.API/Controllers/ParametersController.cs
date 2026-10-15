@@ -10,11 +10,12 @@ namespace AspectService.API.Controllers;
 [Route("api/twins/{twinId}/parameters/{parameterId}")]
 [Produces("application/json")]
 [ProducesResponseType(StatusCodes.Status404NotFound)]
+[ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
 public sealed class ParametersController : ControllerBase
 {
-    private readonly TwinService _twins;
+    private readonly ITwinService _twins;
 
-    public ParametersController(TwinService twins)
+    public ParametersController(ITwinService twins)
     {
         _twins = twins;
     }
@@ -22,8 +23,10 @@ public sealed class ParametersController : ControllerBase
     /// <summary>Параметр P = ⟨P_Core, P_C, P_t⟩ и его оценка.</summary>
     /// <param name="twinId">Идентификатор двойника, например pump-01.</param>
     /// <param name="parameterId">Идентификатор параметра, например current.</param>
+    /// <param name="cancellationToken">Отмена запроса.</param>
     [HttpGet]
-    public ParameterResponse Get(string twinId, string parameterId) => _twins.GetParameter(twinId, parameterId);
+    public Task<ParameterResponse> Get(string twinId, string parameterId, CancellationToken cancellationToken) =>
+        _twins.GetParameterAsync(twinId, parameterId, cancellationToken);
 
     /// <summary>
     /// История значений параметра, зафиксированных по таймеру или при изменении больше Δ_min.
@@ -62,26 +65,29 @@ public sealed class ParametersController : ControllerBase
     /// <param name="twinId">Идентификатор двойника.</param>
     /// <param name="parameterId">Идентификатор параметра.</param>
     /// <param name="request">Новое значение; null сбрасывает ve.</param>
+    /// <param name="cancellationToken">Отмена запроса.</param>
     [HttpPut("expert")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ParameterResponse SetExpertValue(string twinId, string parameterId, ExpertValueRequest request) =>
-        _twins.SetExpertValue(twinId, parameterId, request.Value);
+    public Task<ParameterResponse> SetExpertValue(string twinId, string parameterId, ExpertValueRequest request, CancellationToken cancellationToken) =>
+        _twins.SetExpertValueAsync(twinId, parameterId, request.Value, cancellationToken);
 
     /// <summary>Задаёт или заменяет критерий квалиметрической оценки. Изменение сохраняется в JSON.</summary>
     /// <param name="twinId">Идентификатор двойника.</param>
     /// <param name="parameterId">Идентификатор параметра.</param>
     /// <param name="request">Пороги в единицах невязки и направление отклонения.</param>
+    /// <param name="cancellationToken">Отмена запроса.</param>
     [HttpPut("criterion")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ParameterResponse SetCriterion(string twinId, string parameterId, CriterionRequest request) =>
-        _twins.SetCriterion(twinId, parameterId, request.Warning!.Value, request.Critical!.Value, request.Direction);
+    public Task<ParameterResponse> SetCriterion(string twinId, string parameterId, CriterionRequest request, CancellationToken cancellationToken) =>
+        _twins.SetCriterionAsync(twinId, parameterId, request.Warning!.Value, request.Critical!.Value, request.Direction, cancellationToken);
 
     /// <summary>Удаляет критерий: параметр проверяется только на область определения. Изменение сохраняется в JSON.</summary>
     /// <param name="twinId">Идентификатор двойника.</param>
     /// <param name="parameterId">Идентификатор параметра.</param>
+    /// <param name="cancellationToken">Отмена запроса.</param>
     [HttpDelete("criterion")]
-    public ParameterResponse RemoveCriterion(string twinId, string parameterId) =>
-        _twins.RemoveCriterion(twinId, parameterId);
+    public Task<ParameterResponse> RemoveCriterion(string twinId, string parameterId, CancellationToken cancellationToken) =>
+        _twins.RemoveCriterionAsync(twinId, parameterId, cancellationToken);
 }

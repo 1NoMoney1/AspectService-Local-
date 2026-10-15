@@ -36,6 +36,8 @@ public sealed class EmbeddedMqttBroker : IHostedService, IDisposable
             .WithDefaultEndpointBoundIPAddress(IPAddress.Loopback)
             .WithDefaultEndpointBoundIPV6Address(Socket.OSSupportsIPv6 ? IPAddress.IPv6Loopback : IPAddress.None)
             .WithDefaultEndpointPort(_options.Port)
+            // Архив истории распределённой системы подключается с постоянной сессией.
+            .WithPersistentSessions(true)
             .Build();
 
         _server = factory.CreateMqttServer(serverOptions);
@@ -45,12 +47,15 @@ public sealed class EmbeddedMqttBroker : IHostedService, IDisposable
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        if (_server is null)
+        // Хост может вызвать остановку повторно, а одновременная остановка сервера MQTTnet
+        // приводит к ошибке внутри библиотеки: сервер останавливается один раз.
+        if (Interlocked.Exchange(ref _server, null) is not { } server)
             return;
 
-        await _server.StopAsync(new MqttServerStopOptions());
+        await server.StopAsync(new MqttServerStopOptions());
+        server.Dispose();
         _logger.LogInformation("Встроенный брокер MQTT остановлен");
     }
 
-    public void Dispose() => _server?.Dispose();
+    public void Dispose() => Interlocked.Exchange(ref _server, null)?.Dispose();
 }
