@@ -317,20 +317,3 @@ data/history/pump-01/winding_temperature/2026-09-30.jsonl
 
 Симуляторы умеют внедрять неисправности: перегрузка, отказ охлаждения, износ подшипника,
 отказ датчика напряжения. Их влияние на оценку описано в [docs/model.md](docs/model.md#6-симулятор-двигателя).
-
-## Работа с репозиторием
-
-- `main` - стабильная ветка, в неё попадают изменения только через pull request.
-- Каждый шаг плана делается в отдельной ветке: `feature/domain-model`, `feature/mqtt-simulator` и т. д.
-- На каждый push GitHub Actions собирает решение и запускает тесты (`.github/workflows/build.yml`).
-
-Каркас импортирован из архива, поэтому у этого репозитория и репозитория преподавателя
-разная история коммитов, хотя исходные файлы совпадают. Новые коммиты преподавателя
-удобнее переносить по одному через `cherry-pick`:
-
-```bash
-git remote add upstream https://github.com/sergeiakimov/AspectService.git
-git fetch upstream
-git log --oneline upstream/master          # найти новые коммиты
-git cherry-pick <хеш-коммита>
-```
