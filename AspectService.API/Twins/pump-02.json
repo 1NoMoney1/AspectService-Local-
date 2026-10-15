@@ -1,0 +1,96 @@
+{
+  // Двигатель второго насосного агрегата: те же параметры, что у pump-01, данные по Modbus TCP.
+  "id": "pump-02",
+  "name": "Двигатель насосного агрегата №2",
+  "aspects": [
+    {
+      "id": "electrical",
+      "name": "Электрический",
+      "parameters": [
+        {
+          "id": "voltage",
+          "name": "Напряжение линейное",
+          "min": 0, "max": 460, "init": 0,
+          "dimension": "В",
+          "expert": 380,
+          "measure": "relative",
+          "fixation": { "interval": "00:00:10", "deltaMin": 2 },
+          "quality": { "warning": 5, "critical": 10 }
+        },
+        {
+          "id": "current",
+          "name": "Ток фазы",
+          "min": 0, "max": 60, "init": 0,
+          "dimension": "А",
+          "expert": 22,
+          "measure": "relative",
+          "fixation": { "interval": "00:00:10", "deltaMin": 0.2 },
+          "quality": { "warning": 10, "critical": 20 }
+        },
+        {
+          "id": "power_factor",
+          "name": "Коэффициент мощности",
+          "min": 0, "max": 1, "init": 0,
+          "dimension": "",
+          "expert": 0.85,
+          "measure": "absolute",
+          "fixation": { "interval": "00:00:10", "deltaMin": 0.01 },
+          "quality": { "warning": 0.05, "critical": 0.10 }
+        },
+        {
+          "id": "active_power",
+          "name": "Активная мощность",
+          "min": 0, "max": 40, "init": 0,
+          "dimension": "кВт",
+          "expert": 12.3,
+          "measure": "relative",
+          "eval": "sqrt(3) * voltage * current * power_factor / 1000",
+          "fixation": { "interval": "00:00:10", "deltaMin": 0.1 },
+          "quality": { "warning": 10, "critical": 20 }
+        }
+      ]
+    },
+    {
+      "id": "thermal",
+      "name": "Тепловой",
+      "parameters": [
+        {
+          "id": "winding_temperature",
+          "name": "Температура обмотки",
+          "min": -40, "max": 155, "init": 20,
+          "dimension": "°C",
+          "expert": 80,
+          "measure": "absolute",
+          "fixation": { "interval": "00:00:10", "deltaMin": 0.5 },
+          "quality": { "warning": 20, "critical": 40, "direction": "upper" }
+        }
+      ]
+    },
+    {
+      "id": "mechanical",
+      "name": "Механический",
+      "parameters": [
+        {
+          "id": "speed",
+          "name": "Частота вращения",
+          "min": 0, "max": 1600, "init": 0,
+          "dimension": "об/мин",
+          "expert": 1460,
+          "measure": "relative",
+          "fixation": { "interval": "00:00:10", "deltaMin": 5 },
+          "quality": { "warning": 2, "critical": 5 }
+        },
+        {
+          "id": "vibration",
+          "name": "Вибрация (СКЗ виброскорости)",
+          "min": 0, "max": 20, "init": 0,
+          "dimension": "мм/с",
+          "expert": 1.8,
+          "measure": "absolute",
+          "fixation": { "interval": "00:00:10", "deltaMin": 0.1 },
+          "quality": { "warning": 1.0, "critical": 2.7, "direction": "upper" }
+        }
+      ]
+    }
+  ]
+}
