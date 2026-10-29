@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AspectService: графики параметров</title>
+<!--
+  Страница графиков для демонстрации. Внешних библиотек нет: данные берутся из REST API этого же
+  сервиса (/api/twins, /api/simulators, .../history), графики рисуются в SVG. Работает и в монолите,
+  и через API-шлюз распределённого режима.
+-->
+<style>
+  :root {
+    --ink: #1d2330; --muted: #5d6677; --line: #d8dee8; --bg: #f5f7fa; --card: #fff;
+    --accent: #1f5fa8; --normal: #1f8a4c; --warning: #c98a00; --critical: #c62828; --unknown: #7a8394;
+    --zone-warning: #fff3cd; --zone-critical: #fde2e1; --zone-normal: #ffffff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", "Liberation Sans", Arial, sans-serif; color: var(--ink); background: var(--bg); }
+  header { background: var(--card); border-bottom: 1px solid var(--line); padding: 12px 20px; display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; }
+  header h1 { font-size: 18px; margin: 0; }
+  header a { color: var(--accent); font-size: 14px; }
+  .spacer { flex: 1; }
+  .muted { color: var(--muted); font-size: 13px; }
+  main { padding: 16px 20px 28px; max-width: 1500px; margin: 0 auto; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { font: inherit; font-size: 14px; border: 1px solid var(--line); background: var(--card); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.fault-active { background: var(--critical); color: #fff; border-color: var(--critical); }
+  button.fault-active.none { background: var(--normal); border-color: var(--normal); }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; }
+  .panel h2 { font-size: 15px; margin: 0 0 8px; }
+  .badge { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600; color: #fff; background: var(--unknown); white-space: nowrap; }
+  .Normal { background: var(--normal); } .Warning { background: var(--warning); } .Critical { background: var(--critical); } .Unknown { background: var(--unknown); }
+  .devices { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 10px; }
+  .device { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  .device .title { font-weight: 600; margin-bottom: 6px; }
+  .aspect { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 16px 0 8px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); gap: 12px; }
+  .chart { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 6px; }
+  .chart .head { display: flex; align-items: baseline; gap: 8px; }
+  .chart .name { font-weight: 600; }
+  .chart .value { margin-left: auto; white-space: nowrap; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .chart .reason { font-size: 12px; color: var(--muted); margin: 2px 0 4px; min-height: 16px; }
+  svg { width: 100%; height: 190px; display: block; }
+  svg text { font-size: 11px; fill: var(--muted); font-family: inherit; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 14px; height: 10px; border: 1px solid var(--line); vertical-align: middle; margin-right: 4px; }
+  .error { color: var(--critical); font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Цифровой двойник: графики параметров</h1>
+  <div class="row" id="twins"></div>
+  <div class="spacer"></div>
+  <div class="row"><span class="muted">Период:</span><span id="periods" class="row"></span></div>
+  <span class="muted" id="updated"></span>
+  <a href="swagger">Swagger</a>
+</header>
+<main>
+  <div class="panel">
+    <h2>Внедрение неисправностей</h2>
+    <div class="devices" id="devices"><span class="muted">загрузка...</span></div>
+  </div>
+  <div class="panel">
+    <div class="row"><h2 id="twin-title" style="margin:0">...</h2><span id="twin-status" class="badge">...</span><span id="subsystems" class="row"></span></div>
+    <div class="legend">
+      <span><i style="background:var(--zone-normal)"></i>норма</span>
+      <span><i style="background:var(--zone-warning)"></i>зона предупреждения</span>
+      <span><i style="background:var(--zone-critical)"></i>критическая зона</span>
+      <span><i style="border:0;border-top:2px dashed var(--accent);height:0"></i>экспертное значение v<sub>e</sub></span>
+      <span>точки - значения, зафиксированные в истории; последняя точка - текущее значение v<sub>m</sub></span>
+    </div>
+  </div>
+  <div id="charts"></div>
+  <div id="error" class="error"></div>
+</main>
+<script>
+"use strict";
+
+const FAULT_NAMES = {
+  None: "Норма", Overload: "Перегрузка", CoolingFailure: "Отказ охлаждения",
+  BearingWear: "Износ подшипника", VoltageSensorFailure: "Отказ датчика напряжения",
+};
+const PERIODS = [2, 5, 15, 60];
+const REFRESH_MS = 2000;
+
+const state = {
+  twinId: new URLSearchParams(location.search).get("twin") || "station-01",
+  minutes: 5,
+  busy: false,
+};
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    let detail = response.statusText;
+    try { detail = (await response.json()).detail || detail; } catch { }
+    throw new Error(`${response.status}: ${detail}`);
+  }
+  return response.json();
+}
+
+const el = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmt = (v) => v == null ? "-" : (Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 10 ? v.toFixed(2) : v.toFixed(3));
+const time = (d) => d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+// ---------------- Двойники и период ----------------
+async function renderTwins() {
+  const twins = await api("api/twins");
+  if (!twins.some((t) => t.id === state.twinId) && twins.length) state.twinId = twins[0].id;
+  el("twins").innerHTML = twins.map((t) =>
+    `<button data-twin="${esc(t.id)}" class="${t.id === state.twinId ? "active" : ""}">${esc(t.id)} <span class="badge ${t.status}">${t.status}</span></button>`).join("");
+  el("twins").querySelectorAll("button").forEach((b) => b.onclick = () => {
+    state.twinId = b.dataset.twin;
+    history.replaceState(null, "", `?twin=${encodeURIComponent(state.twinId)}`);
+    refresh();
+  });
+}
+
+function renderPeriods() {
+  el("periods").innerHTML = PERIODS.map((m) =>
+    `<button data-min="${m}" class="${m === state.minutes ? "active" : ""}">${m} мин</button>`).join("");
+  el("periods").querySelectorAll("button").forEach((b) => b.onclick = () => {
+    state.minutes = Number(b.dataset.min);
+    renderPeriods();
+    refresh();
+  });
+}
+
+// ---------------- Неисправности ----------------
+async function renderDevices() {
+  const devices = await api("api/simulators");
+  el("devices").innerHTML = devices.length ? devices.map((d) => `
+    <div class="device">
+      <div class="title">${esc(d.deviceId)} <span class="muted">(${esc(d.protocol)})</span></div>
+      <div class="row">${d.availableFaults.map((f) =>
+        `<button data-device="${esc(d.deviceId)}" data-fault="${f}" class="${f === d.fault ? "fault-active" + (f === "None" ? " none" : "") : ""}">${FAULT_NAMES[f] || f}</button>`).join("")}
+      </div>
+    </div>`).join("") : '<span class="muted">симуляторы не найдены</span>';
+  el("devices").querySelectorAll("button").forEach((b) => b.onclick = async () => {
+    await api(`api/simulators/${encodeURIComponent(b.dataset.device)}/fault`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fault: b.dataset.fault }),
+    });
+    refresh();
+  });
+}
+
+// ---------------- Пороги в единицах параметра ----------------
+// Критерий задан в единицах невязки: для абсолютной меры - в единицах параметра,
+// для относительной - в процентах от ve. Направление: Both, Upper (только превышение), Lower.
+function thresholds(p) {
+  const ve = p.coupling.expert, c = p.quality.criterion;
+  if (ve == null || !c) return null;
+  const scale = p.coupling.measure === "relative" ? Math.abs(ve) / 100 : 1;
+  const up = c.direction !== "Lower", down = c.direction !== "Upper";
+  return {
+    ve,
+    warnHi: up ? ve + c.warning * scale : null, critHi: up ? ve + c.critical * scale : null,
+    warnLo: down ? ve - c.warning * scale : null, critLo: down ? ve - c.critical * scale : null,
+  };
+}
+
+// ---------------- График ----------------
+function chartSvg(p, samples, from, to) {
+  const W = 640, H = 190, L = 52, R = 10, T = 8, B = 22;
+  const t = thresholds(p);
+  const values = samples.map((s) => s.value);
+  const candidates = [...values];
+  if (t) [t.ve, t.warnHi, t.warnLo, t.critHi, t.critLo].forEach((v) => v != null && candidates.push(v));
+  let lo = candidates.length ? Math.min(...candidates) : p.core.min;
+  let hi = candidates.length ? Math.max(...candidates) : p.core.max;
+  if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
+  const pad = (hi - lo) * 0.08;
+  lo = Math.max(p.core.min, lo - pad); hi = Math.min(p.core.max, hi + pad);
+  if (hi <= lo) { hi = lo + 1; }
+
+  const x = (ms) => L + (ms - from) / (to - from) * (W - L - R);
+  const y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
+  const clampY = (v) => Math.max(T, Math.min(H - B, y(v)));
+  const parts = [];
+
+  // Зоны оценки
+  const band = (a, b, color) => {
+    if (a == null || b == null) return;
+    const y1 = clampY(Math.max(a, b)), y2 = clampY(Math.min(a, b));
+    if (y2 - y1 > 0.5) parts.push(`<rect x="${L}" y="${y1}" width="${W - L - R}" height="${y2 - y1}" fill="var(${color})"/>`);
+  };
+  if (t) {
+    band(t.warnHi, t.critHi, "--zone-warning"); band(t.critHi, hi + (hi - lo), "--zone-critical");
+    band(t.warnLo, t.critLo, "--zone-warning"); band(t.critLo, lo - (hi - lo), "--zone-critical");
+  }
+
+  // Оси и сетка
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + (hi - lo) * i / 4, yy = y(v);
+    parts.push(`<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="#e6eaf0"/>`);
+    parts.push(`<text x="${L - 6}" y="${yy + 4}" text-anchor="end">${fmt(v)}</text>`);
+  }
+  for (let i = 0; i <= 4; i++) {
+    const ms = from + (to - from) * i / 4;
+    parts.push(`<text x="${x(ms)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : i === 4 ? "end" : "middle"}">${time(new Date(ms))}</text>`);
+  }
+  parts.push(`<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="none" stroke="var(--line)"/>`);
+
+  // Экспертное значение
+  if (p.coupling.expert != null && p.coupling.expert >= lo && p.coupling.expert <= hi) {
+    parts.push(`<line x1="${L}" x2="${W - R}" y1="${y(p.coupling.expert)}" y2="${y(p.coupling.expert)}" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="6 4"/>`);
+  }
+
+  // Значения
+  const pts = samples.filter((s) => s.ms >= from).map((s) => [x(s.ms), clampY(s.value)]);
+  if (pts.length) {
+    const color = `var(--${p.quality.status.toLowerCase()})`;
+    parts.push(`<polyline points="${pts.map((q) => q.join(",")).join(" ")}" fill="none" stroke="#2d3748" stroke-width="1.6"/>`);
+    pts.forEach((q, i) => parts.push(`<circle cx="${q[0]}" cy="${q[1]}" r="${i === pts.length - 1 ? 4.5 : 2.2}" fill="${i === pts.length - 1 ? color : "#2d3748"}"/>`));
+  } else {
+    parts.push(`<text x="${(L + W - R) / 2}" y="${H / 2}" text-anchor="middle">нет данных за период</text>`);
+  }
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${parts.join("")}</svg>`;
+}
+
+// ---------------- Двойник ----------------
+async function renderTwin() {
+  const twin = await api(`api/twins/${encodeURIComponent(state.twinId)}`);
+  el("twin-title").textContent = `${twin.id}: ${twin.name}`;
+  el("twin-status").className = `badge ${twin.status}`;
+  el("twin-status").textContent = twin.status;
+  el("subsystems").innerHTML = twin.subsystems.length
+    ? '<span class="muted">подсистемы:</span>' + twin.subsystems.map((s) => `<button data-twin="${esc(s)}">${esc(s)}</button>`).join("")
+    : "";
+  el("subsystems").querySelectorAll("button").forEach((b) => b.onclick = () => { state.twinId = b.dataset.twin; refresh(); });
+
+  const to = Date.now(), from = to - state.minutes * 60_000;
+  const fromIso = new Date(from - 60_000).toISOString();
+  const params = twin.aspects.flatMap((a) => a.parameters.map((p) => ({ aspect: a, p })));
+  const histories = await Promise.all(params.map(({ p }) =>
+    api(`api/twins/${encodeURIComponent(twin.id)}/parameters/${encodeURIComponent(p.id)}/history?from=${encodeURIComponent(fromIso)}`)
+      .then((h) => h.samples).catch(() => [])));
+
+  const html = [];
+  let currentAspect = null;
+  params.forEach(({ aspect, p }, i) => {
+    if (aspect !== currentAspect) {
+      if (currentAspect) html.push("</div>");
+      html.push(`<div class="aspect">${esc(aspect.name)}</div><div class="grid">`);
+      currentAspect = aspect;
+    }
+    const samples = histories[i].map((s) => ({ ms: Date.parse(s.timestamp), value: s.value }));
+    // История хранит только зафиксированные значения; текущее v_m добавляется последней точкой.
+    const cur = p.temporal.current;
+    if (cur && (!samples.length || Date.parse(cur.timestamp) > samples[samples.length - 1].ms)) {
+      samples.push({ ms: Date.parse(cur.timestamp), value: cur.value });
+    }
+    const dim = p.core.dimension ? ` ${esc(p.core.dimension)}` : "";
+    html.push(`
+      <div class="chart">
+        <div class="head">
+          <span class="name">${esc(p.name)}</span><span class="muted">${esc(p.id)}${p.kind === "Secondary" ? " · Eval" : ""}</span>
+          <span class="value">${fmt(p.coupling.measured)}${dim}</span>
+          <span class="badge ${p.quality.status}">${p.quality.status}</span>
+        </div>
+        <div class="reason">v<sub>e</sub> = ${fmt(p.coupling.expert)}${dim} · ${esc(p.quality.reason)}</div>
+        ${chartSvg(p, samples, from, to)}
+      </div>`);
+  });
+  if (currentAspect) html.push("</div>");
+  el("charts").innerHTML = html.join("");
+}
+
+async function refresh() {
+  if (state.busy) return;
+  state.busy = true;
+  try {
+    await Promise.all([renderTwins(), renderDevices()]);
+    await renderTwin();
+    el("error").textContent = "";
+    el("updated").textContent = `обновлено ${time(new Date())}`;
+  } catch (e) {
+    el("error").textContent = `Ошибка: ${e.message}`;
+  } finally {
+    state.busy = false;
+  }
+}
+
+renderPeriods();
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>

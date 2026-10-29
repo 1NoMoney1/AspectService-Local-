@@ -45,6 +45,17 @@ public class DistributedApiTests
     }
 
     [Fact]
+    public async Task Gateway_ServesDashboard()
+    {
+        await using var cluster = Cluster.Start();
+
+        var page = await cluster.Client().GetAsync("/dashboard.html");
+
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains("графики параметров", await page.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task FaultSentThroughGateway_ReachesDeviceAndStation()
     {
         await using var cluster = Cluster.Start();
