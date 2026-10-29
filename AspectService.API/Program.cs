@@ -22,7 +22,8 @@ builder.Services.AddSwaggerGen(options =>
     {
         Title = "AspectService",
         Version = "v1",
-        Description = "Цифровой двойник насосной станции на базе параметрической и квалиметрической моделей.",
+        Description = "Цифровой двойник насосной станции на базе параметрической и квалиметрической моделей.\n\n"
+            + "**[Графики параметров и внедрение неисправностей](/dashboard.html)**",
     });
     options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, $"{Assembly.GetExecutingAssembly().GetName().Name}.xml"));
 });
@@ -45,6 +46,13 @@ if (app.Environment.IsDevelopment() && role.HasTwinApi())
 // Узлы распределённой системы обращаются друг к другу по HTTP внутри своей сети.
 if (role == NodeRole.Monolith)
     app.UseHttpsRedirection();
+
+// Страница графиков (wwwroot/dashboard.html) работает поверх REST API двойников.
+if (role.HasTwinApi())
+{
+    app.UseStaticFiles();
+    app.MapGet("/dashboard", () => Results.Redirect("/dashboard.html")).ExcludeFromDescription();
+}
 
 app.UseAuthorization();
 
