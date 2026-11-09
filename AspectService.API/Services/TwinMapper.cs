@@ -67,7 +67,8 @@ internal static class TwinMapper
                 MeasureName(coupling.Measure),
                 eval is null ? "sensor" : "eval",
                 eval?.Expression,
-                eval?.Inputs ?? []),
+                eval?.Inputs ?? [],
+                parameter.Source is { } source ? SourceResponse.From(source) : null),
             new TemporalResponse(
                 parameter.Temporal.Current is { } current ? ToSample(current) : null,
                 parameter.Temporal.History.Count,

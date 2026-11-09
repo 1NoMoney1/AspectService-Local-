@@ -1,4 +1,5 @@
 using AspectService.Domain.Model;
+using AspectService.Domain.Model.Coupling;
 using AspectService.Domain.Model.Qualimetry;
 
 namespace AspectService.API.Contracts;
@@ -62,6 +63,7 @@ public sealed record CoreResponse(ParameterType Type, double Min, double Max, do
 /// <param name="Operator">C - оператор сопряжения: sensor или eval.</param>
 /// <param name="Expression">Формула Eval для вторичного параметра.</param>
 /// <param name="Inputs">Входные параметры Eval.</param>
+/// <param name="Source">Точка данных устройства, от которой приходит vm первичного параметра; null - не привязан.</param>
 public sealed record CouplingResponse(
     double? Expert,
     double? Measured,
@@ -70,7 +72,24 @@ public sealed record CouplingResponse(
     string Measure,
     string Operator,
     string? Expression,
-    IReadOnlyList<string> Inputs);
+    IReadOnlyList<string> Inputs,
+    SourceResponse? Source = null);
+
+/// <summary>Привязка параметра к точке данных устройства (тегу).</summary>
+/// <param name="Protocol">Драйвер протокола: mqtt или modbus.</param>
+/// <param name="Address">Адрес в схеме адресации протокола: номер регистра Modbus или топик MQTT.</param>
+/// <param name="Device">Подключение; null - подключение с идентификатором двойника.</param>
+/// <param name="Access">Read - только чтение, ReadWrite - чтение и запись.</param>
+public sealed record SourceResponse(string Protocol, string Address, string? Device, DataAccess Access)
+{
+    public static SourceResponse From(DataSource source) => new(source.Protocol, source.Address, source.Device, source.Access);
+}
+
+/// <summary>Команда, переданная устройству.</summary>
+/// <param name="Value">Переданное значение. Устройство подтвердит его следующим измерением параметра.</param>
+/// <param name="Source">Точка данных, в которую записано значение.</param>
+/// <param name="SentAt">Время передачи.</param>
+public sealed record CommandResponse(string TwinId, string ParameterId, double Value, SourceResponse Source, DateTimeOffset SentAt);
 
 /// <summary>Темпоральная часть параметра P_t.</summary>
 /// <param name="Current">V_temp - текущее значение.</param>

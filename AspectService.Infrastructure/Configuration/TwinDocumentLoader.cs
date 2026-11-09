@@ -4,6 +4,7 @@ using AspectService.Domain.Model;
 using AspectService.Domain.Model.Coupling;
 using AspectService.Domain.Model.Qualimetry;
 using AspectService.Domain.Model.Temporal;
+using AspectService.Infrastructure.Sources;
 
 namespace AspectService.Infrastructure.Configuration;
 
@@ -117,6 +118,30 @@ public static class TwinDocumentLoader
         return Build(document, source, [], replica: false);
     }
 
+    /// <summary>
+    /// Добавляет к двойнику параметр, описанный так же, как в файле описания (параметр, созданный через REST API).
+    /// Формула Eval может ссылаться на параметры двойника и его подсистем. Если описание не подходит,
+    /// модель не меняется.
+    /// </summary>
+    /// <exception cref="TwinConfigurationException">Описание некорректно или не подходит к двойнику.</exception>
+    public static Parameter AddParameter(ComplexModel model, ParameterDefinition definition)
+    {
+        var document = definition.Parameter;
+        var context = $"параметр «{document.Id}»";
+        if (!model.Parametric.Aspects.Any(a => a.Id == definition.AspectId))
+            throw new TwinConfigurationException($"{context}: у двойника «{model.Id}» нет аспекта «{definition.AspectId}».");
+
+        var parameter = Wrap(context, () => BuildParameter(document, model.Subsystems.Select(s => s.Id).ToList(), replica: false));
+        var criterion = document.Quality is { } quality
+            ? Wrap(context, () => new QualityCriterion(
+                parameter.Id,
+                Required(quality.Warning, "quality.warning"),
+                Required(quality.Critical, "quality.critical"),
+                quality.Direction))
+            : null;
+        return Wrap(context, () => model.AddParameter(definition.AspectId, parameter, document.Expert, criterion));
+    }
+
     private static TwinDocument Parse(string json, string source)
     {
         TwinDocument? document;
@@ -183,9 +208,15 @@ public static class TwinDocumentLoader
             ?? throw new ArgumentException("не задано правило фиксации (fixation): interval и/или deltaMin.");
         var fixation = new FixationPolicy(fixationDocument.Interval, fixationDocument.DeltaMin);
 
-        // В реплике значение вторичного параметра вычислено узлом-владельцем и приходит как готовое.
-        if (string.IsNullOrWhiteSpace(document.Eval) || replica)
+        // В реплике значения приходят от узла-владельца, а не от устройства: источник не нужен.
+        if (replica)
             return Parameter.Primary(core, measure, fixation);
+
+        if (string.IsNullOrWhiteSpace(document.Eval))
+            return Parameter.Primary(core, measure, fixation, document.Source is { } source ? BuildSource(source) : null);
+
+        if (document.Source is not null)
+            throw new ArgumentException("параметр с формулой Eval вычисляется, а не измеряется: источник (source) ему не задаётся.");
 
         var formula = Formula.Parse(document.Eval);
         if (formula.SubsystemVariables.Count > 0 && subsystemIds.Count == 0)
@@ -196,6 +227,22 @@ public static class TwinDocumentLoader
             measure,
             fixation,
             new EvalCoupling(formula.Inputs(subsystemIds), values => formula.Evaluate(values, subsystemIds), formula.Text));
+    }
+
+    /// <summary>Привязка к точке данных: протокол должен поддерживаться, а адрес - соответствовать его схеме.</summary>
+    private static DataSource BuildSource(SourceDocument document)
+    {
+        var source = document.ToSource();
+        try
+        {
+            SourceProtocols.Validate(source);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ArgumentException($"источник (source): {ex.Message}", ex);
+        }
+
+        return source;
     }
 
     private static T Required<T>(T? value, string name, string? context = null) where T : struct =>
@@ -217,7 +264,7 @@ public static class TwinDocumentLoader
         {
             return action();
         }
-        catch (Exception ex) when (ex is ArgumentException or FormatException or KeyNotFoundException)
+        catch (Exception ex) when (ex is ArgumentException or FormatException or KeyNotFoundException or InvalidOperationException)
         {
             throw new TwinConfigurationException($"{context}: {ex.Message}", ex);
         }

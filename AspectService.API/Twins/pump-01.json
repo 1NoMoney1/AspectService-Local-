@@ -1,5 +1,7 @@
 {
   // Двигатель насосного агрегата: параметры и пороги описаны в docs/model.md.
+  // Каждый первичный параметр привязан к точке данных устройства (source): контроллер двигателя
+  // публикует показания по MQTT, уставку частоты вращения принимает из топика с окончанием /set.
   "id": "pump-01",
   "name": "Двигатель насосного агрегата №1",
   "aspects": [
@@ -15,7 +17,8 @@
           "expert": 380,
           "measure": "relative",
           "fixation": { "interval": "00:00:10", "deltaMin": 2 },
-          "quality": { "warning": 5, "critical": 10 }
+          "quality": { "warning": 5, "critical": 10 },
+          "source": { "protocol": "mqtt", "address": "aspect/devices/pump-01/electrical/voltage" }
         },
         {
           "id": "current",
@@ -25,7 +28,8 @@
           "expert": 22,
           "measure": "relative",
           "fixation": { "interval": "00:00:10", "deltaMin": 0.2 },
-          "quality": { "warning": 10, "critical": 20 }
+          "quality": { "warning": 10, "critical": 20 },
+          "source": { "protocol": "mqtt", "address": "aspect/devices/pump-01/electrical/current" }
         },
         {
           "id": "power_factor",
@@ -35,7 +39,8 @@
           "expert": 0.85,
           "measure": "absolute",
           "fixation": { "interval": "00:00:10", "deltaMin": 0.01 },
-          "quality": { "warning": 0.05, "critical": 0.10 }
+          "quality": { "warning": 0.05, "critical": 0.10 },
+          "source": { "protocol": "mqtt", "address": "aspect/devices/pump-01/electrical/power_factor" }
         },
         {
           "id": "active_power",
@@ -62,7 +67,8 @@
           "expert": 80,
           "measure": "absolute",
           "fixation": { "interval": "00:00:10", "deltaMin": 0.5 },
-          "quality": { "warning": 20, "critical": 40, "direction": "upper" }
+          "quality": { "warning": 20, "critical": 40, "direction": "upper" },
+          "source": { "protocol": "mqtt", "address": "aspect/devices/pump-01/thermal/winding_temperature" }
         }
       ]
     },
@@ -78,7 +84,8 @@
           "expert": 1460,
           "measure": "relative",
           "fixation": { "interval": "00:00:10", "deltaMin": 5 },
-          "quality": { "warning": 2, "critical": 5 }
+          "quality": { "warning": 2, "critical": 5 },
+          "source": { "protocol": "mqtt", "address": "aspect/devices/pump-01/mechanical/speed" }
         },
         {
           "id": "vibration",
@@ -88,7 +95,18 @@
           "expert": 1.8,
           "measure": "absolute",
           "fixation": { "interval": "00:00:10", "deltaMin": 0.1 },
-          "quality": { "warning": 1.0, "critical": 2.7, "direction": "upper" }
+          "quality": { "warning": 1.0, "critical": 2.7, "direction": "upper" },
+          "source": { "protocol": "mqtt", "address": "aspect/devices/pump-01/mechanical/vibration" }
+        },
+        {
+          "id": "speed_setpoint",
+          "name": "Уставка частоты вращения",
+          "min": 0, "max": 1500, "init": 0,
+          "dimension": "об/мин",
+          "expert": 1460,
+          "measure": "absolute",
+          "fixation": { "interval": "00:00:10", "deltaMin": 1 },
+          "source": { "protocol": "mqtt", "address": "aspect/devices/pump-01/mechanical/speed_setpoint", "access": "readWrite" }
         }
       ]
     }

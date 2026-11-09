@@ -3,12 +3,14 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MQTTnet;
+using MQTTnet.Protocol;
 
 namespace AspectService.Infrastructure.Simulation;
 
 /// <summary>
 /// Симулируемое устройство: с заданным периодом снимает показания с <see cref="PumpMotorModel"/>
-/// и публикует их в брокер MQTT, как это делал бы контроллер реального двигателя.
+/// и публикует их в брокер MQTT, как это делал бы контроллер реального двигателя. Команды принимает
+/// из топика уставки с окончанием <c>/set</c>: <c>aspect/devices/pump-01/mechanical/speed_setpoint/set</c>.
 /// </summary>
 public sealed class PumpMotorSimulator : BackgroundService, ISimulatedDevice
 {
@@ -64,6 +66,13 @@ public sealed class PumpMotorSimulator : BackgroundService, ISimulatedDevice
 
         var factory = new MqttClientFactory();
         using var client = factory.CreateMqttClient();
+        var commandTopic = MqttTopics.Command(MqttTopics.Build(_mqtt.TopicPrefix, DeviceId, "mechanical", "speed_setpoint"));
+        client.ApplicationMessageReceivedAsync += e =>
+        {
+            if (e.ApplicationMessage.Topic == commandTopic)
+                ApplySetpoint(e.ApplicationMessage);
+            return Task.CompletedTask;
+        };
         var clientOptions = factory.CreateClientOptionsBuilder()
             .WithTcpServer(_mqtt.Host, _mqtt.Port)
             .WithClientId($"simulator-{DeviceId}-{Guid.NewGuid():N}")
@@ -90,7 +99,7 @@ public sealed class PumpMotorSimulator : BackgroundService, ISimulatedDevice
                         continue;
 
                     nextConnectAttempt = now + _mqtt.ReconnectDelay;
-                    if (!await TryConnectAsync(client, clientOptions, stoppingToken))
+                    if (!await TryConnectAsync(client, clientOptions, commandTopic, stoppingToken))
                         continue;
                 }
 
@@ -103,11 +112,16 @@ public sealed class PumpMotorSimulator : BackgroundService, ISimulatedDevice
         }
     }
 
-    private async Task<bool> TryConnectAsync(IMqttClient client, MqttClientOptions clientOptions, CancellationToken cancellationToken)
+    private async Task<bool> TryConnectAsync(IMqttClient client, MqttClientOptions clientOptions, string commandTopic, CancellationToken cancellationToken)
     {
         try
         {
             await client.ConnectAsync(clientOptions, cancellationToken);
+            await client.SubscribeAsync(
+                new MqttClientSubscribeOptionsBuilder()
+                    .WithTopicFilter(filter => filter.WithTopic(commandTopic).WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce))
+                    .Build(),
+                cancellationToken);
             _logger.LogInformation("Симулятор {DeviceId} подключён к брокеру MQTT {Host}:{Port}", DeviceId, _mqtt.Host, _mqtt.Port);
             return true;
         }
@@ -118,6 +132,24 @@ public sealed class PumpMotorSimulator : BackgroundService, ISimulatedDevice
                 DeviceId, _mqtt.Host, _mqtt.Port, ex.Message);
             return false;
         }
+    }
+
+    private void ApplySetpoint(MqttApplicationMessage message)
+    {
+        if (!ReadingPayload.TryParse(message.Payload, out var value, out _))
+        {
+            _logger.LogWarning("Симулятор {DeviceId}: некорректная команда в топике {Topic}", DeviceId, message.Topic);
+            return;
+        }
+
+        double accepted;
+        lock (_sync)
+        {
+            _model.SpeedSetpoint = value;
+            accepted = _model.SpeedSetpoint;
+        }
+
+        _logger.LogInformation("Симулятор {DeviceId}: по MQTT получена уставка частоты вращения {Setpoint} об/мин", DeviceId, accepted);
     }
 
     private async Task PublishAsync(

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using AspectService.Domain.Model;
 using AspectService.Domain.Model.Qualimetry;
+using AspectService.Infrastructure.Configuration;
 using AspectService.Infrastructure.Simulation;
 
 namespace AspectService.Infrastructure.Distributed;
@@ -23,6 +24,12 @@ public sealed record SettingsMessage(double? Expert, CriterionMessage? Quality)
 }
 
 public sealed record CriterionMessage(double Warning, double Critical, ThresholdDirection Direction);
+
+/// <summary>
+/// Привязка параметра к точке данных устройства - строка таблицы привязок (<see cref="Sources.SourceRegistry"/>),
+/// которую узел двойников передаёт шлюзу сбора. <c>Source = null</c> - привязка снята.
+/// </summary>
+public sealed record SourceMessage(string AspectId, SourceDocument? Source);
 
 /// <summary>Общая оценка двойника.</summary>
 public sealed record QualityMessage(QualityStatus Status, DateTimeOffset Timestamp);

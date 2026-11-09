@@ -35,7 +35,8 @@ public sealed class ModbusSimulatorOptions
 /// <summary>
 /// Симулируемый двигатель с контроллером Modbus TCP: сервер Modbus TCP, регистры
 /// которого (<see cref="PumpMotorRegisterMap"/>) обновляются показаниями <see cref="PumpMotorModel"/>.
-/// В отличие от MQTT, данные не отправляются, а читаются адаптером по запросу.
+/// В отличие от MQTT, данные не отправляются, а читаются адаптером по запросу. В регистр уставки
+/// частоты вращения клиент может записать новое значение (функция 0x10), остальные регистры только читаются.
 /// </summary>
 public sealed class ModbusPumpSimulator : BackgroundService, ISimulatedDevice
 {
@@ -85,7 +86,8 @@ public sealed class ModbusPumpSimulator : BackgroundService, ISimulatedDevice
         }
 
         // Регистры заполняются до запуска сервера, чтобы первый же опрос не прочитал нули.
-        _server = new ModbusTcpServer(IPAddress.Parse(_options.BindAddress), _options.Port, _options.UnitId, PumpMotorRegisterMap.RegisterCount);
+        _server = new ModbusTcpServer(
+            IPAddress.Parse(_options.BindAddress), _options.Port, _options.UnitId, PumpMotorRegisterMap.RegisterCount, OnWrite);
         UpdateRegisters();
         _server.Start();
         _logger.LogInformation("Симулятор {DeviceId}: сервер Modbus TCP на порту {Port}", DeviceId, _server.Port);
@@ -113,6 +115,28 @@ public sealed class ModbusPumpSimulator : BackgroundService, ISimulatedDevice
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
         }
+    }
+
+    /// <summary>Запись клиентом: принимается только уставка частоты вращения - пара регистров со значением float32.</summary>
+    private ModbusExceptionCode? OnWrite(ushort address, ushort[] values)
+    {
+        var parameter = PumpMotorRegisterMap.Addresses.FirstOrDefault(r => r.Value == address).Key;
+        if (parameter is null || !PumpMotorRegisterMap.Writable.Contains(parameter) || values.Length != 2)
+            return ModbusExceptionCode.IllegalDataAddress;
+
+        var value = ModbusProtocol.FromRegisters(values[0], values[1]);
+        if (!float.IsFinite(value))
+            return ModbusExceptionCode.IllegalDataValue;
+
+        double accepted;
+        lock (_sync)
+        {
+            _model.SpeedSetpoint = value;
+            accepted = _model.SpeedSetpoint;
+        }
+
+        _logger.LogInformation("Симулятор {DeviceId}: по Modbus получена уставка частоты вращения {Setpoint} об/мин", DeviceId, accepted);
+        return null;
     }
 
     private void UpdateRegisters()

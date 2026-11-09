@@ -17,7 +17,7 @@ public class TwinDocumentLoaderTests
         Assert.Equal("pump-01", model.Id);
         Assert.Equal(new[] { "electrical", "thermal", "mechanical" }, twin.Aspects.Select(a => a.Id));
         Assert.Equal(
-            new[] { "voltage", "current", "power_factor", "active_power", "winding_temperature", "speed", "vibration" },
+            new[] { "voltage", "current", "power_factor", "active_power", "winding_temperature", "speed", "vibration", "speed_setpoint" },
             twin.Parameters.Select(p => p.Id));
         Assert.Equal(7, model.Qualimetric.Criteria.Count);
 
@@ -47,6 +47,7 @@ public class TwinDocumentLoaderTests
         twin.ApplyReading("winding_temperature", 80, T0);
         twin.ApplyReading("speed", 1460, T0);
         twin.ApplyReading("vibration", 1.8, T0);
+        twin.ApplyReading("speed_setpoint", 1460, T0);
 
         Assert.Equal(QualityStatus.Normal, model.Evaluate().Status);
         Assert.Equal(12.3, twin.GetParameter("active_power").Coupling.MeasuredValue!.Value, 1);
@@ -79,6 +80,7 @@ public class TwinDocumentLoaderTests
             twin.ApplyReading("winding_temperature", pump == "pump-01" ? 80 : 90, T0);
             twin.ApplyReading("speed", 1460, T0);
             twin.ApplyReading("vibration", pump == "pump-01" ? 1.8 : 2.2, T0);
+            twin.ApplyReading("speed_setpoint", 1460, T0);
         }
 
         var station = models["station-01"];
@@ -198,6 +200,122 @@ public class TwinDocumentLoaderTests
         Assert.StartsWith("test.json", error.Message);
         Assert.Contains(expectedContext, error.Message);
         Assert.Contains(expectedDetail, error.Message);
+    }
+
+    [Fact]
+    public void PumpMotor_PrimaryParametersAreBoundToDataPointsOfDevice()
+    {
+        var twin = TwinDocumentLoader.LoadFile(PumpMotorFile).Parametric;
+
+        var voltage = twin.GetParameter("voltage").Source!;
+        Assert.Equal(("mqtt", "aspect/devices/pump-01/electrical/voltage", DataAccess.Read), (voltage.Protocol, voltage.Address, voltage.Access));
+        Assert.True(twin.GetParameter("speed_setpoint").Source!.Writable);
+        Assert.Null(twin.GetParameter("active_power").Source);
+        Assert.All(twin.Parameters.Where(p => p.Kind == ParameterKind.Primary), p => Assert.NotNull(p.Source));
+    }
+
+    [Fact]
+    public void LoadDirectory_ForStationNode_BuildsReplicasWithoutSources()
+    {
+        var models = TwinDocumentLoader.LoadDirectory(TwinsDirectory, ["station-01"]).ToDictionary(m => m.Id);
+
+        // Значения реплики приходят от узла-владельца, а не от устройства.
+        Assert.All(models["pump-02"].Parametric.Parameters, p => Assert.Null(p.Source));
+    }
+
+    [Theory]
+    [InlineData("""{ "protocol": "opcua", "address": "ns=2;s=Pump01.Speed" }""", "протокол «opcua» не поддерживается")]
+    [InlineData("""{ "protocol": "modbus", "address": "HR8" }""", "не подходит для Modbus")]
+    [InlineData("""{ "protocol": "mqtt", "address": "aspect/devices/+/speed" }""", "не подходит для MQTT")]
+    [InlineData("""{ "protocol": "modbus" }""", "source.address")]
+    public void Load_ReportsInvalidSource(string source, string expected)
+    {
+        var json = $$"""{ "id": "t", "aspects": [ { "id": "a", "parameters": [ { "id": "x", "min": 0, "max": 1, "measure": "absolute", "fixation": { "deltaMin": 0.1 }, "source": {{source}} } ] } ] }""";
+
+        var error = Assert.Throws<TwinConfigurationException>(() => TwinDocumentLoader.Load(json, "test.json"));
+
+        Assert.Contains("параметр «x»", error.Message);
+        Assert.Contains(expected, error.Message);
+    }
+
+    [Fact]
+    public void Load_RejectsSourceOfComputedParameter()
+    {
+        const string json = """
+            { "id": "t", "aspects": [ { "id": "a", "parameters": [
+              { "id": "x", "min": 0, "max": 1, "measure": "absolute", "fixation": { "deltaMin": 0.1 } },
+              { "id": "y", "min": 0, "max": 2, "measure": "absolute", "fixation": { "deltaMin": 0.1 }, "eval": "x * 2",
+                "source": { "protocol": "modbus", "address": "0" } }
+            ] } ] }
+            """;
+
+        var error = Assert.Throws<TwinConfigurationException>(() => TwinDocumentLoader.Load(json, "test.json"));
+
+        Assert.Contains("параметр «y»", error.Message);
+        Assert.Contains("Eval", error.Message);
+    }
+
+    [Fact]
+    public void AddParameter_AddsDescribedParameterWithSourceAndCriterion()
+    {
+        var model = TwinDocumentLoader.LoadFile(PumpMotorFile);
+        var definition = new ParameterDefinition("thermal", new ParameterDocument
+        {
+            Id = "bearing_temperature",
+            Name = "Температура подшипника",
+            Min = -40,
+            Max = 150,
+            Dimension = "°C",
+            Expert = 60,
+            Measure = "absolute",
+            Fixation = new FixationDocument { Interval = TimeSpan.FromSeconds(10), DeltaMin = 0.5 },
+            Quality = new QualityDocument { Warning = 15, Critical = 30, Direction = ThresholdDirection.Upper },
+            Source = new SourceDocument { Protocol = "mqtt", Address = "aspect/devices/pump-01/thermal/bearing_temperature" },
+        });
+
+        var parameter = TwinDocumentLoader.AddParameter(model, definition);
+        model.Parametric.ApplyReading("bearing_temperature", 95, T0);
+
+        Assert.Same(parameter, model.Parametric.Aspects.Single(a => a.Id == "thermal").Parameters[^1]);
+        Assert.Equal("aspect/devices/pump-01/thermal/bearing_temperature", parameter.Source!.Address);
+        Assert.Equal(QualityStatus.Critical, model.Qualimetric.Evaluate(parameter).Status);
+    }
+
+    [Fact]
+    public void AddParameter_CanComputeFromExistingParameters()
+    {
+        var model = TwinDocumentLoader.LoadFile(PumpMotorFile);
+        var definition = new ParameterDefinition("electrical", new ParameterDocument
+        {
+            Id = "apparent_power", Min = 0, Max = 50, Measure = "absolute", Eval = "sqrt(3) * voltage * current / 1000",
+            Fixation = new FixationDocument { DeltaMin = 0.1 },
+        });
+
+        TwinDocumentLoader.AddParameter(model, definition);
+        model.Parametric.ApplyReading("voltage", 380, T0);
+        model.Parametric.ApplyReading("current", 22, T0);
+
+        Assert.Equal(14.5, model.Parametric.GetParameter("apparent_power").Coupling.MeasuredValue!.Value, 1);
+    }
+
+    [Theory]
+    [InlineData("hydraulic", "voltage2", "нет аспекта «hydraulic»")]
+    [InlineData("electrical", "voltage", "«voltage» уже существует")]
+    public void AddParameter_ReportsErrorsAndLeavesModelUnchanged(string aspectId, string parameterId, string expected)
+    {
+        var model = TwinDocumentLoader.LoadFile(PumpMotorFile);
+        var before = model.Parametric.Parameters.Count();
+        var definition = new ParameterDefinition(aspectId, new ParameterDocument
+        {
+            Id = parameterId, Min = 0, Max = 500, Measure = "absolute", Fixation = new FixationDocument { DeltaMin = 1 },
+            Quality = new QualityDocument { Warning = 1, Critical = 2 },
+        });
+
+        var error = Assert.Throws<TwinConfigurationException>(() => TwinDocumentLoader.AddParameter(model, definition));
+
+        Assert.Contains(expected, error.Message);
+        Assert.Equal(before, model.Parametric.Parameters.Count());
+        Assert.False(model.Qualimetric.Criteria.ContainsKey("voltage2"));
     }
 
     [Fact]

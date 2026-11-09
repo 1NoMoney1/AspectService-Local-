@@ -9,14 +9,19 @@ public sealed class MqttOptions
 
     public int Port { get; set; } = 1883;
 
-    /// <summary>Начало топика: <c>{TopicPrefix}/{deviceId}/{aspectId}/{parameterId}</c>.</summary>
+    /// <summary>
+    /// Начало топиков по схеме <c>{TopicPrefix}/{deviceId}/{aspectId}/{parameterId}</c> (<see cref="MqttTopics"/>):
+    /// в них публикуют данные симуляторы и шлюз сбора.
+    /// </summary>
     public string TopicPrefix { get; set; } = "aspect/devices";
 
     /// <summary>
-    /// Устройства, измерения которых принимает адаптер MQTT; пустой список - все устройства.
-    /// Узел двойников распределённой системы подписывается только на свои устройства.
+    /// Значения параметров, привязанных к точкам данных других протоколов (например, Modbus), приходят через
+    /// шлюз сбора: он публикует их в топики <c>{TopicPrefix}/{twinId}/{aspectId}/{parameterId}</c>, а команды
+    /// этим точкам принимает из тех же топиков с окончанием <c>/set</c>. Включается на узле двойников
+    /// распределённой системы, где нет драйверов других протоколов.
     /// </summary>
-    public List<string> Devices { get; set; } = [];
+    public bool ViaGateway { get; set; }
 
     /// <summary>Пауза между попытками подключения к брокеру.</summary>
     public TimeSpan ReconnectDelay { get; set; } = TimeSpan.FromSeconds(5);

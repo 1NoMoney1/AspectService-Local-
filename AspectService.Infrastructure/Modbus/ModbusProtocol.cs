@@ -5,14 +5,31 @@ namespace AspectService.Infrastructure.Modbus;
 /// <summary>
 /// Общие элементы Modbus TCP. Кадр: заголовок MBAP (идентификатор транзакции, идентификатор
 /// протокола 0, длина остатка, адрес устройства) и PDU (код функции и данные). Все числа передаются
-/// старшим байтом вперёд. Поддерживается функция 0x03 - чтение holding-регистров.
+/// старшим байтом вперёд. Поддерживаются функции 0x03 - чтение holding-регистров
+/// и 0x10 - запись нескольких holding-регистров.
 /// </summary>
 public static class ModbusProtocol
 {
     public const byte ReadHoldingRegisters = 0x03;
 
+    public const byte WriteMultipleRegisters = 0x10;
+
     /// <summary>Наибольшее число регистров в одном запросе чтения.</summary>
     public const ushort MaxReadCount = 125;
+
+    /// <summary>Наибольшее число регистров в одном запросе записи.</summary>
+    public const ushort MaxWriteCount = 123;
+
+    /// <summary>Наибольший адрес значения: оно занимает этот регистр и следующий.</summary>
+    public const ushort MaxValueAddress = ushort.MaxValue - 1;
+
+    /// <summary>
+    /// Адрес точки данных Modbus в привязке параметра: номер первого из двух holding-регистров (с нуля),
+    /// в которых хранится значение float32.
+    /// </summary>
+    public static bool TryParseAddress(string address, out ushort register) =>
+        ushort.TryParse(address, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out register)
+        && register <= MaxValueAddress;
 
     internal const int HeaderLength = 7;
     internal const byte ExceptionFlag = 0x80;

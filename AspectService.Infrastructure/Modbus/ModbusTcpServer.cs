@@ -5,14 +5,16 @@ using System.Net.Sockets;
 namespace AspectService.Infrastructure.Modbus;
 
 /// <summary>
-/// Сервер (slave) Modbus TCP с одним банком holding-регистров. Отвечает на функцию 0x03,
-/// на остальные - исключением <see cref="ModbusExceptionCode.IllegalFunction"/>.
+/// Сервер (slave) Modbus TCP с одним банком holding-регистров. Отвечает на функцию 0x03 (чтение)
+/// и, если задан обработчик записи, на функцию 0x10 (запись); на остальные - исключением
+/// <see cref="ModbusExceptionCode.IllegalFunction"/>.
 /// </summary>
 public sealed class ModbusTcpServer : IAsyncDisposable
 {
     private readonly TcpListener _listener;
     private readonly byte _unitId;
     private readonly ushort[] _registers;
+    private readonly Func<ushort, ushort[], ModbusExceptionCode?>? _onWrite;
     private readonly object _sync = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly List<Task> _connections = new();
@@ -20,11 +22,17 @@ public sealed class ModbusTcpServer : IAsyncDisposable
     private int _disposed;
 
     /// <param name="port">Порт; 0 - выбрать свободный (см. <see cref="Port"/>).</param>
-    public ModbusTcpServer(IPAddress address, int port, byte unitId, int registerCount)
+    /// <param name="onWrite">
+    /// Обработчик записи клиентом: получает адрес и значения регистров и решает, принять ли их
+    /// (<c>null</c>) или ответить исключением. Принятые значения записываются в банк регистров.
+    /// Если обработчик не задан, запись не поддерживается.
+    /// </param>
+    public ModbusTcpServer(IPAddress address, int port, byte unitId, int registerCount, Func<ushort, ushort[], ModbusExceptionCode?>? onWrite = null)
     {
         _listener = new TcpListener(address, port);
         _unitId = unitId;
         _registers = new ushort[registerCount];
+        _onWrite = onWrite;
     }
 
     /// <summary>Порт, на котором сервер принимает подключения.</summary>
@@ -123,6 +131,8 @@ public sealed class ModbusTcpServer : IAsyncDisposable
         var function = pdu[0];
         if (unitId != _unitId)
             return Exception(function, ModbusExceptionCode.GatewayTargetDeviceFailedToRespond);
+        if (function == ModbusProtocol.WriteMultipleRegisters && _onWrite is not null)
+            return HandleWrite(pdu);
         if (function != ModbusProtocol.ReadHoldingRegisters)
             return Exception(function, ModbusExceptionCode.IllegalFunction);
         if (pdu.Length != 5)
@@ -145,6 +155,31 @@ public sealed class ModbusTcpServer : IAsyncDisposable
         }
 
         return response;
+    }
+
+    /// <summary>Функция 0x10: адрес, количество, число байт, значения; ответ - адрес и количество.</summary>
+    private byte[] HandleWrite(byte[] pdu)
+    {
+        var function = pdu[0];
+        if (pdu.Length < 6)
+            return Exception(function, ModbusExceptionCode.IllegalDataValue);
+
+        var address = BinaryPrimitives.ReadUInt16BigEndian(pdu.AsSpan(1));
+        var count = BinaryPrimitives.ReadUInt16BigEndian(pdu.AsSpan(3));
+        if (count is 0 or > ModbusProtocol.MaxWriteCount || pdu[5] != 2 * count || pdu.Length != 6 + 2 * count)
+            return Exception(function, ModbusExceptionCode.IllegalDataValue);
+        if (address + count > _registers.Length)
+            return Exception(function, ModbusExceptionCode.IllegalDataAddress);
+
+        var values = new ushort[count];
+        for (var i = 0; i < count; i++)
+            values[i] = BinaryPrimitives.ReadUInt16BigEndian(pdu.AsSpan(6 + 2 * i));
+
+        if (_onWrite!(address, values) is { } error)
+            return Exception(function, error);
+
+        WriteRegisters(address, values);
+        return pdu[..5];
     }
 
     private static byte[] Exception(byte function, ModbusExceptionCode code) =>

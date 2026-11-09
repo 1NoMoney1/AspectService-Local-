@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using AspectService.API.Contracts;
 using AspectService.Domain.Model.Qualimetry;
 using AspectService.Infrastructure.Distributed;
@@ -42,6 +43,41 @@ public class DistributedApiTests
         Assert.All(nodes, n => Assert.True(n.Online));
         Assert.Equal(new[] { "station-01" }, nodes.Single(n => n.Id == "twin-station-01").Twins);
         Assert.Equal(NodeRole.ModbusGateway, nodes.Single(n => n.Id == "modbus-gateway").Role);
+    }
+
+    [Fact]
+    public async Task CommandsThroughGateway_ReachMqttDeviceAndModbusDeviceViaEdgeGateway()
+    {
+        await using var cluster = Cluster.Start();
+        foreach (var twin in new[] { "pump-01", "pump-02" })
+            await cluster.WaitForAsync<ParameterResponse>(
+                $"/api/twins/{twin}/parameters/speed_setpoint", p => p.Coupling.Measured == 1460, $"уставка {twin}");
+
+        // pump-01: узел двойника → брокер → устройство; pump-02: узел двойника → брокер → шлюз сбора → Modbus TCP.
+        foreach (var twin in new[] { "pump-01", "pump-02" })
+        {
+            var response = await cluster.Client().PostAsJsonAsync($"/api/twins/{twin}/parameters/speed_setpoint/command", new { value = 1350 }, ApiFactory.Json);
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        }
+
+        foreach (var twin in new[] { "pump-01", "pump-02" })
+            await cluster.WaitForAsync<ParameterResponse>(
+                $"/api/twins/{twin}/parameters/speed_setpoint", p => p.Coupling.Measured == 1350, $"{twin} подтвердил уставку");
+    }
+
+    [Fact]
+    public async Task ParameterAddedOnTwinNode_IsPolledByEdgeGateway()
+    {
+        await using var cluster = Cluster.Start();
+        await cluster.WaitForAsync<ParameterResponse>("/api/twins/pump-02/parameters/speed", p => p.Coupling.Measured is not null, "данные pump-02");
+
+        // Узел двойника публикует новую привязку, и шлюз сбора начинает опрашивать регистр без перезапуска.
+        var response = await cluster.Client().PostAsJsonAsync("/api/twins/pump-02/parameters", SourcesAndCommandsApiTests.BearingTemperature, ApiFactory.Json);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        var bearing = await cluster.WaitForAsync<ParameterResponse>(
+            "/api/twins/pump-02/parameters/bearing_temperature", p => p.Coupling.Measured is not null, "температура подшипника через шлюз сбора");
+        Assert.InRange(bearing.Coupling.Measured!.Value, 50, 60);
     }
 
     [Fact]

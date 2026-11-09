@@ -6,6 +6,7 @@ using AspectService.Infrastructure.Modbus;
 using AspectService.Infrastructure.Mqtt;
 using AspectService.Infrastructure.Persistence;
 using AspectService.Infrastructure.Simulation;
+using AspectService.Infrastructure.Sources;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -55,16 +56,19 @@ public static class DependencyInjection
     }
 
     /// <summary>
-    /// Двойники процесса и хранилище изменённых настроек. Монолит загружает все описания; узел двойников
-    /// (<see cref="NodeRole.Twins"/>) - свои двойники и реплики их подсистем, которые ведут другие узлы
-    /// (<see cref="TwinOwnership"/>). Сохранённые настройки применяются только к своим двойникам:
-    /// настройки реплик приходят от их узлов.
+    /// Двойники процесса, хранилище изменённых настроек и таблица привязок к точкам данных. Монолит загружает
+    /// все описания; узел двойников (<see cref="NodeRole.Twins"/>) - свои двойники и реплики их подсистем,
+    /// которые ведут другие узлы (<see cref="TwinOwnership"/>). Изменения, сделанные через API в прошлых запусках
+    /// (добавленные параметры, ve и критерии, привязки), применяются только к своим двойникам: реплики
+    /// получают настройки от своих узлов.
     /// </summary>
     public static IServiceCollection AddTwinModels(this IServiceCollection services)
     {
-        services.AddSingleton<ITwinSettingsStore>(provider => new JsonTwinSettingsStore(
+        services.AddSingleton(provider => new JsonTwinSettingsStore(
             provider.GetRequiredService<IOptions<TwinsOptions>>(),
             provider.GetRequiredService<IHostEnvironment>()));
+        services.AddSingleton<ITwinSettingsStore>(provider => provider.GetRequiredService<JsonTwinSettingsStore>());
+        services.AddSingleton<IAddedParameterStore>(provider => provider.GetRequiredService<JsonTwinSettingsStore>());
 
         services.AddSingleton(provider =>
         {
@@ -77,18 +81,24 @@ public static class DependencyInjection
             var options = provider.GetRequiredService<IOptions<TwinsOptions>>().Value;
             var directory = Path.Combine(AppContext.BaseDirectory, options.Directory);
             var ownership = provider.GetRequiredService<TwinOwnership>();
-            var settings = provider.GetRequiredService<ITwinSettingsStore>();
+            var store = provider.GetRequiredService<JsonTwinSettingsStore>();
             var logger = provider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(JsonTwinSettingsStore));
 
             var repository = new InMemoryTwinRepository();
             foreach (var model in TwinDocumentLoader.LoadDirectory(directory, ownership.Owned))
             {
                 if (ownership.Owns(model.Id))
-                    ApplySavedSettings(model, settings, logger);
+                    ApplySavedChanges(model, store, logger);
                 repository.Add(model);
             }
 
             return repository;
+        });
+
+        services.AddSingleton(provider =>
+        {
+            var ownership = provider.GetRequiredService<TwinOwnership>();
+            return SourceRegistry.FromModels(provider.GetRequiredService<ITwinRepository>().GetAll().Where(m => ownership.Owns(m.Id)));
         });
 
         return services;
@@ -157,9 +167,13 @@ public static class DependencyInjection
         return services;
     }
 
-    /// <summary>Шлюз сбора: опрос устройств Modbus TCP и публикация значений в MQTT.</summary>
+    /// <summary>
+    /// Шлюз сбора: опрос устройств Modbus TCP и публикация значений в MQTT, запись команд в регистры.
+    /// Таблицу привязок шлюз получает от узлов двойников через брокер.
+    /// </summary>
     public static IServiceCollection AddModbusMqttGateway(this IServiceCollection services)
     {
+        services.TryAddSingleton<SourceRegistry>();
         services.TryAddSingleton<ModbusDeviceAdapter>();
         services.AddHostedService<ModbusMqttGateway>();
         return services;
@@ -176,11 +190,24 @@ public static class DependencyInjection
     }
 
     /// <summary>
-    /// Применяет к модели настройки, изменённые через API в прошлых запусках. Настройка, которая
-    /// больше не подходит к описанию (параметр удалён, ve вне новой области определения), пропускается.
+    /// Применяет к модели изменения, сделанные через API в прошлых запусках: сначала добавляет параметры,
+    /// затем задаёт ve, критерии и привязки. Изменение, которое больше не подходит к описанию (параметр удалён,
+    /// ve вне новой области определения, протокол не поддерживается), пропускается.
     /// </summary>
-    private static void ApplySavedSettings(ComplexModel model, ITwinSettingsStore store, ILogger logger)
+    private static void ApplySavedChanges(ComplexModel model, JsonTwinSettingsStore store, ILogger logger)
     {
+        foreach (var definition in store.LoadAdded(model.Id))
+        {
+            try
+            {
+                TwinDocumentLoader.AddParameter(model, definition);
+            }
+            catch (TwinConfigurationException ex)
+            {
+                logger.LogWarning("Добавленный параметр двойника «{Twin}» не восстановлен: {Reason}", model.Id, ex.Message);
+            }
+        }
+
         foreach (var (parameterId, settings) in store.Load(model.Id))
         {
             try
@@ -190,6 +217,21 @@ public static class DependencyInjection
             catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException)
             {
                 logger.LogWarning("Сохранённая настройка параметра «{Parameter}» двойника «{Twin}» не применена: {Reason}",
+                    parameterId, model.Id, ex.Message.Split('\n')[0]);
+            }
+        }
+
+        foreach (var (parameterId, source) in store.LoadSources(model.Id))
+        {
+            try
+            {
+                if (source is not null)
+                    SourceProtocols.Validate(source);
+                model.Parametric.SetSource(parameterId, source);
+            }
+            catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException or InvalidOperationException)
+            {
+                logger.LogWarning("Сохранённая привязка параметра «{Parameter}» двойника «{Twin}» не применена: {Reason}",
                     parameterId, model.Id, ex.Message.Split('\n')[0]);
             }
         }

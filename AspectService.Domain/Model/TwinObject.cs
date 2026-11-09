@@ -124,9 +124,41 @@ public sealed class TwinObject
     public bool TryGetParameter(string id, out Parameter parameter) =>
         _parameters.TryGetValue(id, out parameter!);
 
+    /// <summary>
+    /// Удаляет параметр. Параметр, от которого зависят формулы Eval этого объекта или его надсистемы,
+    /// удалить нельзя: сначала нужно удалить зависящие от него параметры.
+    /// </summary>
+    /// <returns>Удалённый параметр.</returns>
+    /// <exception cref="InvalidOperationException">От параметра зависят формулы Eval.</exception>
+    public Parameter RemoveParameter(string parameterId)
+    {
+        var parameter = GetParameter(parameterId);
+        var dependants = Dependants(this, parameterId)
+            .Concat(Parent is { } parent ? Dependants(parent, $"{Id}{SubsystemSeparator}{parameterId}").Select(id => $"{parent.Id}{SubsystemSeparator}{id}") : [])
+            .ToList();
+        if (dependants.Count > 0)
+            throw new InvalidOperationException(
+                $"Параметр «{parameterId}» нельзя удалить: от него зависят формулы Eval параметров {string.Join(", ", dependants)}.");
+
+        _aspects.First(a => a.Parameters.Contains(parameter)).Remove(parameter);
+        _parameters.Remove(parameterId);
+        _secondary.Remove(parameter);
+        return parameter;
+
+        static IEnumerable<string> Dependants(TwinObject owner, string input) =>
+            owner._secondary.Where(p => ((EvalCoupling)p.Coupling.Operator).Inputs.Contains(input)).Select(p => p.Id);
+    }
+
     /// <summary>Задаёт экспертное значение ve (или сбрасывает его, если <paramref name="value"/> равно <c>null</c>).</summary>
     public void SetExpertValue(string parameterId, double? value) =>
         GetParameter(parameterId).SetExpertValue(value);
+
+    /// <summary>
+    /// Привязывает первичный параметр к точке данных устройства или снимает привязку (<paramref name="source"/> = <c>null</c>).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Параметр вторичный: его значение вычисляет Eval.</exception>
+    public void SetSource(string parameterId, DataSource? source) =>
+        GetParameter(parameterId).SetSource(source);
 
     /// <summary>
     /// Принимает измерение первичного параметра от датчика и пересчитывает зависящие от него

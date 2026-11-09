@@ -1,11 +1,12 @@
 using System.Collections.Concurrent;
 using AspectService.Domain.Abstractions;
+using AspectService.Infrastructure.Sources;
 
 namespace AspectService.API.Services;
 
 /// <summary>
 /// Приём измерений: получает потоки от всех адаптеров протоколов (MQTT, Modbus TCP) и применяет
-/// их к двойникам. Раз в секунду запускает таймер фиксации, чтобы история пополнялась
+/// их к двойникам. Какие точки данных читает каждый адаптер, задаёт таблица привязок <see cref="SourceRegistry"/>. Раз в секунду запускает таймер фиксации, чтобы история пополнялась
 /// и при молчании датчиков.
 /// </summary>
 public sealed class TwinIngestionService : BackgroundService
@@ -14,6 +15,7 @@ public sealed class TwinIngestionService : BackgroundService
 
     private readonly IReadOnlyList<IDeviceAdapter> _adapters;
     private readonly TwinService _twins;
+    private readonly SourceRegistry _sources;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<TwinIngestionService> _logger;
     private readonly ConcurrentDictionary<string, bool> _reported = new();
@@ -21,11 +23,13 @@ public sealed class TwinIngestionService : BackgroundService
     public TwinIngestionService(
         IEnumerable<IDeviceAdapter> adapters,
         TwinService twins,
+        SourceRegistry sources,
         TimeProvider timeProvider,
         ILogger<TwinIngestionService> logger)
     {
         _adapters = adapters.ToList();
         _twins = twins;
+        _sources = sources;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -33,6 +37,12 @@ public sealed class TwinIngestionService : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation("Приём измерений по протоколам: {Protocols}", string.Join(", ", _adapters.Select(a => a.Protocol)));
+
+        var bindings = _sources.All;
+        _logger.LogInformation("Привязано к точкам данных устройств параметров: {Count}", bindings.Count);
+        foreach (var binding in bindings.Where(b => !_adapters.Any(a => a.Serves(b.Source))))
+            _logger.LogWarning("Для привязки {TwinId}/{ParameterId} ({Source}) нет драйвера протокола: значения не поступают",
+                binding.TwinId, binding.ParameterId, binding.Source);
 
         await Task.WhenAll(_adapters
             .Select(adapter => ConsumeAsync(adapter, stoppingToken))
