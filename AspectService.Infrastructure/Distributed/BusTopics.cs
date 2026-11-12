@@ -7,6 +7,8 @@ namespace AspectService.Infrastructure.Distributed;
 /// <item><c>{root}/twins/{twinId}/values/{parameterId}</c> - текущее значение vm параметра (retained);</item>
 /// <item><c>{root}/twins/{twinId}/settings/{parameterId}</c> - экспертное значение и критерий оценки (retained);</item>
 /// <item><c>{root}/twins/{twinId}/history/{parameterId}</c> - зафиксированное значение для архива (QoS 1);</item>
+/// <item><c>{root}/twins/{twinId}/sources/{parameterId}</c> - привязка параметра к точке данных устройства (retained):
+/// по ним шлюз сбора узнаёт, какие точки опрашивать;</item>
 /// <item><c>{root}/twins/{twinId}/quality</c> - общая оценка двойника (retained);</item>
 /// <item><c>{root}/nodes/{nodeId}</c> - узел, его роль и состав; при обрыве связи брокер публикует «offline» (retained, LWT);</item>
 /// <item><c>{root}/simulators/{deviceId}/fault</c> - команда симулятору внедрить неисправность (QoS 1).</item>
@@ -22,6 +24,9 @@ public static class BusTopics
 
     /// <summary>Зафиксированные значения для архива.</summary>
     public const string History = "history";
+
+    /// <summary>Привязки параметров к точкам данных устройств.</summary>
+    public const string Sources = "sources";
 
     public static string TwinParameter(string root, string twinId, string kind, string parameterId) =>
         $"{Normalize(root)}/twins/{twinId}/{kind}/{parameterId}";

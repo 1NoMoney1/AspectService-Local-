@@ -9,12 +9,12 @@ namespace AspectService.API.Services;
 /// <summary>Преобразует комплексную модель в ответы API. Вызывается под блокировкой модели.</summary>
 internal static class TwinMapper
 {
-    public static TwinSummaryResponse ToSummary(ComplexModel model) =>
-        new(model.Id, model.Parametric.Name, model.Evaluate().Status, LastUpdate(model), model.Parametric.Parent?.Id, SubsystemIds(model));
+    public static TwinSummaryResponse ToSummary(ComplexModel model, Freshness? freshness) =>
+        new(model.Id, model.Parametric.Name, model.Evaluate(freshness).Status, LastUpdate(model), model.Parametric.Parent?.Id, SubsystemIds(model));
 
-    public static TwinResponse ToTwin(ComplexModel model)
+    public static TwinResponse ToTwin(ComplexModel model, Freshness? freshness)
     {
-        var quality = model.Evaluate();
+        var quality = model.Evaluate(freshness);
         var byParameter = quality.Parameters.ToDictionary(p => p.ParameterId);
 
         var aspects = model.Parametric.Aspects
@@ -28,15 +28,15 @@ internal static class TwinMapper
             model.Id, model.Parametric.Name, quality.Status, LastUpdate(model), model.Parametric.Parent?.Id, SubsystemIds(model), aspects);
     }
 
-    public static ParameterResponse ToParameter(ComplexModel model, Parameter parameter)
+    public static ParameterResponse ToParameter(ComplexModel model, Parameter parameter, Freshness? freshness)
     {
         var aspect = model.Parametric.Aspects.First(a => a.Parameters.Contains(parameter));
-        return ToParameter(model, aspect, parameter, model.Qualimetric.Evaluate(parameter));
+        return ToParameter(model, aspect, parameter, model.Qualimetric.Evaluate(model.Parametric, parameter, freshness));
     }
 
-    public static TwinQualityResponse ToQuality(ComplexModel model)
+    public static TwinQualityResponse ToQuality(ComplexModel model, Freshness? freshness)
     {
-        var quality = model.Evaluate();
+        var quality = model.Evaluate(freshness);
         return new TwinQualityResponse(
             quality.TwinId,
             quality.Status,
@@ -67,7 +67,8 @@ internal static class TwinMapper
                 MeasureName(coupling.Measure),
                 eval is null ? "sensor" : "eval",
                 eval?.Expression,
-                eval?.Inputs ?? []),
+                eval?.Inputs ?? [],
+                parameter.Source is { } source ? SourceResponse.From(source) : null),
             new TemporalResponse(
                 parameter.Temporal.Current is { } current ? ToSample(current) : null,
                 parameter.Temporal.History.Count,

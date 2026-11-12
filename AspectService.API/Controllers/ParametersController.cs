@@ -5,7 +5,10 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace AspectService.API.Controllers;
 
-/// <summary>Параметры двойника: состояние, история, экспертные значения и критерии оценки.</summary>
+/// <summary>
+/// Параметры двойника: состояние, история, экспертные значения, критерии оценки, привязка к точке данных
+/// устройства и команды устройству.
+/// </summary>
 [ApiController]
 [Route("api/twins/{twinId}/parameters/{parameterId}")]
 [Produces("application/json")]
@@ -90,4 +93,56 @@ public sealed class ParametersController : ControllerBase
     [HttpDelete("criterion")]
     public Task<ParameterResponse> RemoveCriterion(string twinId, string parameterId, CancellationToken cancellationToken) =>
         _twins.RemoveCriterionAsync(twinId, parameterId, cancellationToken);
+
+    /// <summary>
+    /// Привязывает первичный параметр к точке данных устройства (тегу): протокол, подключение, адрес и доступ.
+    /// Адаптер протокола начинает опрос новой точки без перезапуска; привязка сохраняется в JSON.
+    /// </summary>
+    /// <param name="twinId">Идентификатор двойника.</param>
+    /// <param name="parameterId">Идентификатор параметра.</param>
+    /// <param name="request">Точка данных, например { "protocol": "modbus", "device": "pump-02", "address": "8" }.</param>
+    /// <param name="cancellationToken">Отмена запроса.</param>
+    [HttpPut("source")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public Task<ParameterResponse> SetSource(string twinId, string parameterId, SourceRequest request, CancellationToken cancellationToken) =>
+        _twins.SetSourceAsync(twinId, parameterId, request, cancellationToken);
+
+    /// <summary>Снимает привязку: параметр остаётся в модели, но значения от устройства в него больше не поступают.</summary>
+    /// <param name="twinId">Идентификатор двойника.</param>
+    /// <param name="parameterId">Идентификатор параметра.</param>
+    /// <param name="cancellationToken">Отмена запроса.</param>
+    [HttpDelete("source")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public Task<ParameterResponse> RemoveSource(string twinId, string parameterId, CancellationToken cancellationToken) =>
+        _twins.SetSourceAsync(twinId, parameterId, null, cancellationToken);
+
+    /// <summary>
+    /// Передаёт устройству новое значение параметра - обратная связь модель → объект. Точка данных должна быть
+    /// доступна для записи (access: ReadWrite), а значение - входить в область определения. Устройство
+    /// подтверждает команду: новое значение приходит обычным измерением.
+    /// </summary>
+    /// <param name="twinId">Идентификатор двойника.</param>
+    /// <param name="parameterId">Идентификатор параметра, например speed_setpoint.</param>
+    /// <param name="request">Новое значение, например { "value": 1400 }.</param>
+    /// <param name="cancellationToken">Отмена запроса.</param>
+    [HttpPost("command")]
+    [ProducesResponseType(StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<CommandResponse>> SendCommand(string twinId, string parameterId, CommandRequest request, CancellationToken cancellationToken) =>
+        Accepted(await _twins.SendCommandAsync(twinId, parameterId, request.Value!.Value, cancellationToken));
+
+    /// <summary>Удаляет параметр, добавленный через API. Параметры из описания двойника не удаляются.</summary>
+    /// <param name="twinId">Идентификатор двойника.</param>
+    /// <param name="parameterId">Идентификатор параметра.</param>
+    /// <param name="cancellationToken">Отмена запроса.</param>
+    [HttpDelete]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> Remove(string twinId, string parameterId, CancellationToken cancellationToken)
+    {
+        await _twins.RemoveParameterAsync(twinId, parameterId, cancellationToken);
+        return NoContent();
+    }
 }

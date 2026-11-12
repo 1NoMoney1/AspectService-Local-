@@ -54,6 +54,46 @@ Content-Type: application/json
 
 { "fault": "Overload" }
 
+### Привязка параметра к точке данных устройства: coupling.source
+GET {{AspectService.API_HostAddress}}/api/twins/pump-02/parameters/speed
+Accept: application/json
+
+### Команда устройству: новая уставка частоты вращения (устройство подтвердит её измерением)
+POST {{AspectService.API_HostAddress}}/api/twins/pump-02/parameters/speed_setpoint/command
+Content-Type: application/json
+
+{ "value": 1400 }
+
+### Вернуть номинальный режим
+POST {{AspectService.API_HostAddress}}/api/twins/pump-02/parameters/speed_setpoint/command
+Content-Type: application/json
+
+{ "value": 1460 }
+
+### Добавить параметр и привязать его к регистрам 14-15 контроллера pump-02
+POST {{AspectService.API_HostAddress}}/api/twins/pump-02/parameters
+Content-Type: application/json
+
+{
+  "aspectId": "thermal",
+  "parameter": {
+    "id": "bearing_temperature", "name": "Температура подшипника",
+    "min": -40, "max": 150, "dimension": "°C", "expert": 55, "measure": "absolute",
+    "fixation": { "interval": "00:00:10", "deltaMin": 0.5 },
+    "quality": { "warning": 15, "critical": 30, "direction": "Upper" },
+    "source": { "protocol": "modbus", "device": "pump-02", "address": "14" }
+  }
+}
+
+### Изменить привязку параметра
+PUT {{AspectService.API_HostAddress}}/api/twins/pump-02/parameters/vibration/source
+Content-Type: application/json
+
+{ "protocol": "modbus", "device": "pump-02", "address": "10" }
+
+### Удалить параметр, добавленный через API
+DELETE {{AspectService.API_HostAddress}}/api/twins/pump-02/parameters/bearing_temperature
+
 ### Узлы системы: в монолите - сам процесс, в API-шлюзе - все узлы распределённой системы
 GET {{AspectService.API_HostAddress}}/api/nodes
 Accept: application/json

@@ -16,8 +16,9 @@ public sealed class Parameter
     }
 
     /// <summary>Первичный параметр: vm поступает от датчика.</summary>
-    public static Parameter Primary(ParameterCore core, IMeasure measure, FixationPolicy fixation) =>
-        new(core, new ParameterCoupling(measure, SensorCoupling.Instance), new ParameterTemporal(fixation));
+    /// <param name="source">Точка данных устройства, к которой привязан параметр; <c>null</c> - не привязан.</param>
+    public static Parameter Primary(ParameterCore core, IMeasure measure, FixationPolicy fixation, DataSource? source = null) =>
+        new(core, new ParameterCoupling(measure, new SensorCoupling(source)), new ParameterTemporal(fixation));
 
     /// <summary>Вторичный параметр: vm вычисляет оператор Eval.</summary>
     public static Parameter Secondary(ParameterCore core, IMeasure measure, FixationPolicy fixation, EvalCoupling eval) =>
@@ -36,6 +37,9 @@ public sealed class Parameter
 
     public ParameterKind Kind => Coupling.Operator is EvalCoupling ? ParameterKind.Secondary : ParameterKind.Primary;
 
+    /// <summary>Точка данных устройства, от которой приходит vm; у вторичного параметра всегда <c>null</c>.</summary>
+    public DataSource? Source => (Coupling.Operator as SensorCoupling)?.Source;
+
     /// <summary>Способ интерполяции истории: линейный для Real, ступенчатый для Integer и Boolean.</summary>
     public InterpolationMode Interpolation =>
         Core.Type == ParameterType.Real ? InterpolationMode.Linear : InterpolationMode.Step;
@@ -50,6 +54,15 @@ public sealed class Parameter
                 nameof(value), value, $"Экспертное значение параметра «{Id}» вне области определения [{Core.Min}; {Core.Max}].");
 
         Coupling.SetExpertValue(value);
+    }
+
+    internal void SetSource(DataSource? source)
+    {
+        if (Coupling.Operator is not SensorCoupling sensor)
+            throw new InvalidOperationException(
+                $"Параметр «{Id}» вторичный: его значение вычисляет оператор Eval, к устройству он не привязывается.");
+
+        sensor.SetSource(source);
     }
 
     /// <summary>Принимает новое значение vm. Устаревшие значения игнорируются.</summary>

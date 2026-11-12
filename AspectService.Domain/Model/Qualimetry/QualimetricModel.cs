@@ -9,6 +9,8 @@ namespace AspectService.Domain.Model.Qualimetry;
 /// Правила для каждого параметра:
 /// <list type="number">
 /// <item>vm ещё не получено - <see cref="QualityStatus.Unknown"/>;</item>
+/// <item>данные устарели (если задана проверка <see cref="Freshness"/>) - <see cref="QualityStatus.Unknown"/>:
+/// последнее известное значение нельзя выдавать за текущее состояние объекта;</item>
 /// <item>vm вне области определения [vmin; vmax] - <see cref="QualityStatus.Critical"/>;</item>
 /// <item>нет критерия - <see cref="QualityStatus.Normal"/> (проверяется только область определения);</item>
 /// <item>невязка не определена (нет ve или ve = 0 для относительной меры) - <see cref="QualityStatus.Unknown"/>;</item>
@@ -36,20 +38,34 @@ public sealed class QualimetricModel
 
     internal bool RemoveCriterion(string parameterId) => _criteria.Remove(parameterId);
 
-    public TwinQuality Evaluate(TwinObject twin)
+    /// <param name="freshness">Проверка актуальности данных; <c>null</c> - возраст данных не учитывается.</param>
+    public TwinQuality Evaluate(TwinObject twin, Freshness? freshness = null)
     {
-        var parameters = twin.Parameters.Select(Evaluate).ToList();
+        var parameters = twin.Parameters.Select(p => Evaluate(twin, p, freshness)).ToList();
         var status = parameters.Count == 0 ? QualityStatus.Unknown : parameters.Max(p => p.Status);
         return new TwinQuality(twin.Id, status, parameters);
     }
 
-    public ParameterQuality Evaluate(Parameter parameter)
+    /// <summary>Оценка параметра без учёта возраста данных.</summary>
+    public ParameterQuality Evaluate(Parameter parameter) => Evaluate(parameter, null);
+
+    /// <summary>Оценка параметра объекта <paramref name="twin"/> с проверкой актуальности данных.</summary>
+    public ParameterQuality Evaluate(TwinObject twin, Parameter parameter, Freshness? freshness) =>
+        Evaluate(parameter, freshness is { } f && twin.DataTimestamp(parameter.Id) is { } updated && f.Now - updated > f.StaleAfter
+            ? f.Now - updated
+            : null);
+
+    /// <param name="staleFor">Сколько времени данные параметра не обновлялись, если это дольше допустимого.</param>
+    private ParameterQuality Evaluate(Parameter parameter, TimeSpan? staleFor)
     {
         var core = parameter.Core;
         var residual = parameter.Coupling.Residual;
 
         if (parameter.Coupling.MeasuredValue is not { } vm)
             return Result(QualityStatus.Unknown, "нет измерений");
+
+        if (staleFor is { } age)
+            return Result(QualityStatus.Unknown, Invariant($"данные устарели: нет обновления {Math.Floor(age.TotalSeconds):0} с"));
 
         if (!core.IsInDomain(vm))
             return Result(QualityStatus.Critical, Invariant($"значение {vm} вне области определения [{core.Min}; {core.Max}]"));

@@ -109,8 +109,8 @@ public static class NodeComposition
     }
 
     /// <summary>
-    /// Узел двойников: свои двойники и реплики подсистем, приём измерений своих устройств только из MQTT,
-    /// история через архив, публикация результатов и поддержка реплик.
+    /// Узел двойников: свои двойники и реплики подсистем, обмен с устройствами только через MQTT (точки данных
+    /// других протоколов - через шлюз сбора), история через архив, публикация результатов и поддержка реплик.
     /// </summary>
     private static void AddTwinNode(IServiceCollection services, NodeOptions node)
     {
@@ -119,12 +119,9 @@ public static class NodeComposition
         if (string.IsNullOrWhiteSpace(node.Url))
             throw new InvalidOperationException("Узлу с ролью Twins не задан адрес REST API (Node:Url), по которому к нему обращается API-шлюз.");
 
-        // Узел подписывается только на измерения своих устройств.
-        services.PostConfigure<MqttOptions>(options =>
-        {
-            if (options.Devices.Count == 0)
-                options.Devices.AddRange(node.Twins);
-        });
+        // Таблица привязок узла - только его двойники, поэтому и подписки адаптера MQTT только на их точки данных.
+        // Драйверов других протоколов на узле нет: значения точек Modbus приходят от шлюза сбора.
+        services.PostConfigure<MqttOptions>(options => options.ViaGateway = true);
 
         services.AddTwinModels();
         services.AddMqttDeviceAdapter();

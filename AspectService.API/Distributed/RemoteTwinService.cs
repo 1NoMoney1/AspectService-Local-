@@ -111,6 +111,21 @@ public sealed class RemoteTwinService : ITwinService
     public Task<ParameterResponse> RemoveCriterionAsync(string twinId, string parameterId, CancellationToken cancellationToken) =>
         SendAsync<ParameterResponse>(twinId, HttpMethod.Delete, $"{Parameter(parameterId)}/criterion", null, cancellationToken);
 
+    public Task<ParameterResponse> AddParameterAsync(string twinId, AddParameterRequest request, CancellationToken cancellationToken) =>
+        SendAsync<ParameterResponse>(twinId, HttpMethod.Post, "/parameters", request, cancellationToken);
+
+    public Task RemoveParameterAsync(string twinId, string parameterId, CancellationToken cancellationToken) =>
+        SendAsync<object>(twinId, HttpMethod.Delete, Parameter(parameterId), null, cancellationToken);
+
+    public Task<ParameterResponse> SetSourceAsync(string twinId, string parameterId, SourceRequest? request, CancellationToken cancellationToken) =>
+        request is null
+            ? SendAsync<ParameterResponse>(twinId, HttpMethod.Delete, $"{Parameter(parameterId)}/source", null, cancellationToken)
+            : SendAsync<ParameterResponse>(twinId, HttpMethod.Put, $"{Parameter(parameterId)}/source", request, cancellationToken);
+
+    /// <summary>Команду передаёт узел, который ведёт двойник: через брокер устройству или шлюзу сбора.</summary>
+    public Task<CommandResponse> SendCommandAsync(string twinId, string parameterId, double value, CancellationToken cancellationToken) =>
+        SendAsync<CommandResponse>(twinId, HttpMethod.Post, $"{Parameter(parameterId)}/command", new CommandRequest(value), cancellationToken);
+
     /// <summary>Запрос к ресурсу двойника на узле, который его ведёт.</summary>
     /// <param name="path">Путь после <c>api/twins/{twinId}</c>.</param>
     private Task<T> SendAsync<T>(string twinId, HttpMethod method, string path, object? body, CancellationToken cancellationToken)
@@ -143,6 +158,8 @@ public sealed class RemoteTwinService : ITwinService
 
         using (response)
         {
+            if (response.StatusCode == HttpStatusCode.NoContent)
+                return default!;
             if (response.IsSuccessStatusCode)
                 return (await response.Content.ReadFromJsonAsync<T>(Json, cancellationToken))!;
 

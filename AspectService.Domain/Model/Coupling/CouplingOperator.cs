@@ -10,14 +10,23 @@ public abstract class CouplingOperator
     }
 }
 
-/// <summary>vm поступает от датчика устройства (первичный параметр).</summary>
+/// <summary>
+/// vm поступает от датчика устройства (первичный параметр). Где находится датчик, говорит источник -
+/// точка данных устройства, к которой привязан параметр. Без источника параметр остаётся
+/// теоретическим: модель работает, но значения в неё не поступают (у реплики подсистемы
+/// их передаёт узел-владелец).
+/// </summary>
 public sealed class SensorCoupling : CouplingOperator
 {
-    public static SensorCoupling Instance { get; } = new();
-
-    private SensorCoupling()
+    public SensorCoupling(DataSource? source = null)
     {
+        Source = source;
     }
+
+    /// <summary>Точка данных устройства; <c>null</c> - параметр не привязан к устройству.</summary>
+    public DataSource? Source { get; private set; }
+
+    internal void SetSource(DataSource? source) => Source = source;
 }
 
 /// <summary>

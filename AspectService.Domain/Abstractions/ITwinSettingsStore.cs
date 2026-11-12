@@ -1,10 +1,11 @@
 using AspectService.Domain.Model;
+using AspectService.Domain.Model.Coupling;
 
 namespace AspectService.Domain.Abstractions;
 
 /// <summary>
-/// Хранилище настроек параметров, изменённых во время работы (экспертные значения ve
-/// и критерии оценки). Сохранённые настройки имеют приоритет над описанием двойника
+/// Хранилище настроек параметров, изменённых во время работы (экспертные значения ve, критерии оценки
+/// и привязки к точкам данных устройств). Сохранённые настройки имеют приоритет над описанием двойника
 /// и применяются к нему при запуске, поэтому изменения переживают перезапуск.
 /// </summary>
 public interface ITwinSettingsStore
@@ -14,4 +15,10 @@ public interface ITwinSettingsStore
 
     /// <summary>Сохраняет настройки одного параметра; настройки остальных параметров не меняются.</summary>
     void Save(string twinId, string parameterId, ParameterSettings settings);
+
+    /// <summary>Изменённые привязки параметров двойника к источникам; <c>null</c> - привязка снята.</summary>
+    IReadOnlyDictionary<string, DataSource?> LoadSources(string twinId);
+
+    /// <summary>Сохраняет привязку одного параметра (<c>null</c> - привязка снята).</summary>
+    void SaveSource(string twinId, string parameterId, DataSource? source);
 }

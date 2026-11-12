@@ -21,4 +21,6 @@ public sealed class Aspect
     public IReadOnlyList<Parameter> Parameters => _parameters;
 
     internal void Add(Parameter parameter) => _parameters.Add(parameter);
+
+    internal void Remove(Parameter parameter) => _parameters.Remove(parameter);
 }

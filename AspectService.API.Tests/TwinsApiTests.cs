@@ -52,8 +52,10 @@ public class TwinsApiTests
         var quality = await api.GetAsync<TwinQualityResponse>($"{Twin}/quality");
 
         Assert.Equal(QualityStatus.Normal, quality.Status);
-        Assert.Equal(7, quality.Parameters.Count);
-        Assert.All(quality.Parameters, p => Assert.StartsWith("отклонение", p.Reason));
+        Assert.Equal(8, quality.Parameters.Count);
+        // У уставки нет критерия: она проверяется только на область определения.
+        Assert.All(quality.Parameters.Where(p => p.ParameterId != "speed_setpoint"), p => Assert.StartsWith("отклонение", p.Reason));
+        Assert.StartsWith("критерий не задан", quality.Parameters.Single(p => p.ParameterId == "speed_setpoint").Reason);
     }
 
     [Fact]

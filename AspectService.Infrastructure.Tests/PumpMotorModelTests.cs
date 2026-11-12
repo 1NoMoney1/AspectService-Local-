@@ -39,9 +39,60 @@ public class PumpMotorModelTests
         var readings = new PumpMotorModel(1).Step(Step);
 
         var primary = twin.Aspects
-            .SelectMany(a => a.Parameters.Where(p => p.Kind == ParameterKind.Primary).Select(p => (a.Id, p.Id)));
-        Assert.Equal(primary.Order(), readings.Select(r => (r.AspectId, r.ParameterId)).Order());
+            .SelectMany(a => a.Parameters.Where(p => p.Kind == ParameterKind.Primary).Select(p => (a.Id, p.Id)))
+            .ToList();
+        var published = readings.Select(r => (r.AspectId, r.ParameterId)).ToList();
+        Assert.Subset(published.ToHashSet(), primary.ToHashSet());
+
+        // Кроме того, контроллер выдаёт температуру подшипника, которой в описании двойника нет.
+        Assert.Equal([("thermal", "bearing_temperature")], published.Except(primary));
     }
+
+    [Fact]
+    public void SpeedSetpoint_RampsSpeed_AndLoadFollowsCubeOfSpeed()
+    {
+        var motor = new PumpMotorModel(5) { SpeedSetpoint = 1200 };
+
+        var first = Values(motor.Step(Step));
+        Assert.Equal(1200, first["speed_setpoint"]);
+        Assert.InRange(first["speed"], 1340, 1380);
+
+        Dictionary<string, double> settled = first;
+        for (var i = 0; i < 10; i++)
+            settled = Values(motor.Step(Step));
+
+        Assert.InRange(settled["speed"], 1190, 1230);
+        Assert.InRange(settled["current"], 22 * Math.Pow(1200 / 1460.0, 3) * 0.95, 22 * Math.Pow(1200 / 1460.0, 3) * 1.05);
+    }
+
+    [Theory]
+    [InlineData(2000, 1500)]
+    [InlineData(-10, 0)]
+    [InlineData(double.NaN, 1460)]
+    public void SpeedSetpoint_IsLimitedByDrive(double requested, double accepted)
+    {
+        var motor = new PumpMotorModel(5) { SpeedSetpoint = requested };
+
+        Assert.Equal(accepted, motor.SpeedSetpoint);
+    }
+
+    [Fact]
+    public void BearingWear_HeatsBearing()
+    {
+        var motor = new PumpMotorModel(5);
+        var nominal = Values(motor.Step(Step))["bearing_temperature"];
+
+        motor.Fault = PumpMotorFault.BearingWear;
+        Dictionary<string, double> worn = [];
+        for (var i = 0; i < 300; i++)
+            worn = Values(motor.Step(Step));
+
+        Assert.InRange(nominal, 54, 56);
+        Assert.True(worn["bearing_temperature"] > nominal + 4);
+    }
+
+    private static Dictionary<string, double> Values(IReadOnlyList<SimulatedReading> readings) =>
+        readings.ToDictionary(r => r.ParameterId, r => r.Value);
 
     [Fact]
     public void Overload_IsCriticalForCurrentAndComputedPower()
@@ -114,7 +165,8 @@ public class PumpMotorModelTests
         {
             var readings = motor.Step(Step);
             var timestamp = T0 + motor.Elapsed;
-            foreach (var reading in readings)
+            // Как адаптер протокола: в двойник попадают только точки данных, к которым привязаны его параметры.
+            foreach (var reading in readings.Where(r => model.Parametric.TryGetParameter(r.ParameterId, out _)))
                 model.Parametric.ApplyReading(reading.ParameterId, reading.Value, timestamp);
 
             afterEachStep?.Invoke(model.Evaluate());

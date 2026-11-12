@@ -3,8 +3,10 @@ using AspectService.API.Services;
 using AspectService.Domain.Model;
 using AspectService.Domain.Model.Qualimetry;
 using AspectService.Domain.Model.Temporal;
+using AspectService.Infrastructure.Configuration;
 using AspectService.Infrastructure.Distributed;
 using AspectService.Infrastructure.Mqtt;
+using AspectService.Infrastructure.Sources;
 using Microsoft.Extensions.Options;
 using MQTTnet.Protocol;
 
@@ -15,6 +17,8 @@ namespace AspectService.API.Distributed;
 /// <list type="bullet">
 /// <item>каждое новое значение vm своих параметров, в том числе вычисленных Eval (<c>.../values/{parameterId}</c>);</item>
 /// <item>экспертные значения и критерии, в том числе изменённые через API (<c>.../settings/{parameterId}</c>);</item>
+/// <item>привязки параметров к точкам данных устройств (<c>.../sources/{parameterId}</c>): по ним шлюз сбора
+/// узнаёт, какие точки опрашивать, - таблица тегов передаётся ему при подключении и при каждом изменении;</item>
 /// <item>общую оценку двойника, когда она меняется (<c>.../quality</c>).</item>
 /// </list>
 /// Все сообщения retained: узел, который подключится позже (например, узел надсистемы), сразу получает
@@ -26,6 +30,7 @@ public sealed class TwinPublisher : BackgroundService
     private static readonly TimeSpan QualityInterval = TimeSpan.FromSeconds(1);
 
     private readonly TwinService _twins;
+    private readonly SourceRegistry _sources;
     private readonly MqttBus _bus;
     private readonly string _root;
     private readonly TimeSpan _republishInterval;
@@ -33,9 +38,16 @@ public sealed class TwinPublisher : BackgroundService
     private readonly ILogger<TwinPublisher> _logger;
     private readonly ConcurrentDictionary<string, QualityStatus> _publishedQuality = new();
 
-    public TwinPublisher(TwinService twins, MqttBus bus, IOptions<NodeOptions> node, TimeProvider timeProvider, ILogger<TwinPublisher> logger)
+    public TwinPublisher(
+        TwinService twins,
+        SourceRegistry sources,
+        MqttBus bus,
+        IOptions<NodeOptions> node,
+        TimeProvider timeProvider,
+        ILogger<TwinPublisher> logger)
     {
         _twins = twins;
+        _sources = sources;
         _bus = bus;
         _root = node.Value.TopicRoot;
         _republishInterval = node.Value.AnnounceInterval;
@@ -54,6 +66,9 @@ public sealed class TwinPublisher : BackgroundService
 
         _twins.SettingsChanged += (twinId, parameterId, settings) =>
             _bus.Post(SettingsTopic(twinId, parameterId), BusJson.Serialize(SettingsMessage.From(settings)), retain: true, MqttQualityOfServiceLevel.AtLeastOnce);
+
+        _sources.Changed += (twinId, parameterId) =>
+            _bus.Post(SourceTopic(twinId, parameterId), Source(twinId, parameterId), retain: true, MqttQualityOfServiceLevel.AtLeastOnce);
 
         _bus.OnConnected(PublishStateAsync);
         return base.StartAsync(cancellationToken);
@@ -113,6 +128,16 @@ public sealed class TwinPublisher : BackgroundService
                     cancellationToken);
             }
 
+            foreach (var binding in _sources.All.Where(b => b.TwinId == model.Id))
+            {
+                await _bus.PublishAsync(
+                    SourceTopic(binding.TwinId, binding.ParameterId),
+                    Source(binding.TwinId, binding.ParameterId),
+                    retain: true,
+                    MqttQualityOfServiceLevel.AtLeastOnce,
+                    cancellationToken);
+            }
+
             var status = _twins.GetStatus(model.Id);
             _publishedQuality[model.Id] = status;
             await _bus.PublishAsync(BusTopics.TwinQuality(_root, model.Id), Quality(status), retain: true, cancellationToken: cancellationToken);
@@ -122,6 +147,14 @@ public sealed class TwinPublisher : BackgroundService
     private string ValueTopic(string twinId, string parameterId) => BusTopics.TwinParameter(_root, twinId, BusTopics.Values, parameterId);
 
     private string SettingsTopic(string twinId, string parameterId) => BusTopics.TwinParameter(_root, twinId, BusTopics.Settings, parameterId);
+
+    private string SourceTopic(string twinId, string parameterId) => BusTopics.TwinParameter(_root, twinId, BusTopics.Sources, parameterId);
+
+    /// <summary>Текущая привязка параметра; снятая привязка публикуется с <c>source: null</c>.</summary>
+    private string Source(string twinId, string parameterId) =>
+        BusJson.Serialize(_sources.TryFind(twinId, parameterId, out var binding)
+            ? new SourceMessage(binding.AspectId, SourceDocument.From(binding.Source))
+            : new SourceMessage("", null));
 
     private static string Value(ParameterSample sample) => new ReadingPayload(sample.Value, sample.Timestamp).ToJson();
 

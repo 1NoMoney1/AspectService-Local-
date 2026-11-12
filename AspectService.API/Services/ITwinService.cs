@@ -41,4 +41,16 @@ public interface ITwinService
         CancellationToken cancellationToken);
 
     Task<ParameterResponse> RemoveCriterionAsync(string twinId, string parameterId, CancellationToken cancellationToken);
+
+    /// <summary>Добавляет к двойнику параметр, описанный в формате файла описания двойника.</summary>
+    Task<ParameterResponse> AddParameterAsync(string twinId, AddParameterRequest request, CancellationToken cancellationToken);
+
+    /// <summary>Удаляет параметр, добавленный через API.</summary>
+    Task RemoveParameterAsync(string twinId, string parameterId, CancellationToken cancellationToken);
+
+    /// <summary>Привязывает первичный параметр к точке данных устройства или снимает привязку (<paramref name="request"/> = null).</summary>
+    Task<ParameterResponse> SetSourceAsync(string twinId, string parameterId, SourceRequest? request, CancellationToken cancellationToken);
+
+    /// <summary>Передаёт новое значение в точку данных параметра, доступную для записи.</summary>
+    Task<CommandResponse> SendCommandAsync(string twinId, string parameterId, double value, CancellationToken cancellationToken);
 }

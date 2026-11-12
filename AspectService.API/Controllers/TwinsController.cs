@@ -41,4 +41,37 @@ public sealed class TwinsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public Task<TwinQualityResponse> GetQuality(string twinId, CancellationToken cancellationToken) =>
         _twins.GetQualityAsync(twinId, cancellationToken);
+
+    /// <summary>
+    /// Добавляет к двойнику параметр. Описание - в том же формате, что в файле двойника (Twins/*.json);
+    /// поле source привязывает параметр к точке данных устройства, и её опрос начинается без перезапуска.
+    /// Параметр сохраняется в JSON и восстанавливается при перезапуске.
+    /// </summary>
+    /// <param name="twinId">Идентификатор двойника.</param>
+    /// <param name="request">Аспект и описание параметра.</param>
+    /// <param name="cancellationToken">Отмена запроса.</param>
+    /// <remarks>
+    /// Пример: температура подшипника двигателя pump-02, которую контроллер выдаёт в регистрах 14-15.
+    ///
+    ///     {
+    ///       "aspectId": "thermal",
+    ///       "parameter": {
+    ///         "id": "bearing_temperature", "name": "Температура подшипника",
+    ///         "min": -40, "max": 150, "dimension": "°C", "expert": 55, "measure": "absolute",
+    ///         "fixation": { "interval": "00:00:10", "deltaMin": 0.5 },
+    ///         "quality": { "warning": 15, "critical": 30, "direction": "Upper" },
+    ///         "source": { "protocol": "modbus", "device": "pump-02", "address": "14" }
+    ///       }
+    ///     }
+    /// </remarks>
+    [HttpPost("{twinId}/parameters")]
+    [ProducesResponseType(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<ParameterResponse>> AddParameter(string twinId, AddParameterRequest request, CancellationToken cancellationToken)
+    {
+        var parameter = await _twins.AddParameterAsync(twinId, request, cancellationToken);
+        return Created($"/api/twins/{Uri.EscapeDataString(twinId)}/parameters/{Uri.EscapeDataString(parameter.Id)}", parameter);
+    }
 }

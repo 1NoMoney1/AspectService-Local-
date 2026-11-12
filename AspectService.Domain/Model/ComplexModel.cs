@@ -51,13 +51,14 @@ public sealed class ComplexModel
     /// Квалиметрическая оценка текущего состояния: объект в целом оценивается по худшему
     /// статусу среди своих параметров и подсистем.
     /// </summary>
-    public TwinQuality Evaluate()
+    /// <param name="freshness">Проверка актуальности данных; <c>null</c> - возраст данных не учитывается.</param>
+    public TwinQuality Evaluate(Freshness? freshness = null)
     {
-        var own = Qualimetric.Evaluate(Parametric);
+        var own = Qualimetric.Evaluate(Parametric, freshness);
         if (_subsystems.Count == 0)
             return own;
 
-        var subsystems = _subsystems.Select(s => s.Evaluate()).ToList();
+        var subsystems = _subsystems.Select(s => s.Evaluate(freshness)).ToList();
         var statuses = subsystems.Select(s => s.Status);
         if (own.Parameters.Count > 0)
             statuses = statuses.Append(own.Status);
@@ -80,6 +81,31 @@ public sealed class ComplexModel
     {
         Parametric.GetParameter(parameterId);
         return Qualimetric.RemoveCriterion(parameterId);
+    }
+
+    /// <summary>Добавляет параметр в аспект вместе с критерием оценки. Если проверка не пройдена, модель не меняется.</summary>
+    /// <exception cref="KeyNotFoundException">Аспект не найден.</exception>
+    /// <exception cref="ArgumentException">Параметр уже есть, нет входов Eval, ve вне области определения или критерий относится к другому параметру.</exception>
+    public Parameter AddParameter(string aspectId, Parameter parameter, double? expertValue, QualityCriterion? criterion)
+    {
+        if (criterion is not null && criterion.ParameterId != parameter.Id)
+            throw new ArgumentException(
+                $"Критерий относится к параметру «{criterion.ParameterId}», а не «{parameter.Id}».", nameof(criterion));
+
+        Parametric.AddParameter(aspectId, parameter, expertValue);
+        if (criterion is not null)
+            Qualimetric.SetCriterion(criterion);
+        return parameter;
+    }
+
+    /// <summary>Удаляет параметр и его критерий оценки.</summary>
+    /// <exception cref="KeyNotFoundException">Параметр не найден.</exception>
+    /// <exception cref="InvalidOperationException">От параметра зависят формулы Eval.</exception>
+    public Parameter RemoveParameter(string parameterId)
+    {
+        var parameter = Parametric.RemoveParameter(parameterId);
+        Qualimetric.RemoveCriterion(parameterId);
+        return parameter;
     }
 
     /// <summary>Текущие экспертное значение и критерий оценки параметра.</summary>

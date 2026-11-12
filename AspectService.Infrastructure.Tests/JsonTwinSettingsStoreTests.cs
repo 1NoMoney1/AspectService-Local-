@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AspectService.Domain.Model;
+using AspectService.Domain.Model.Coupling;
 using AspectService.Domain.Model.Qualimetry;
 using AspectService.Infrastructure.Configuration;
 using AspectService.Infrastructure.Persistence;
@@ -100,5 +101,64 @@ public sealed class JsonTwinSettingsStoreTests : IDisposable
         var error = Assert.Throws<TwinConfigurationException>(() => new JsonTwinSettingsStore(_directory).Load("pump-01"));
 
         Assert.Contains(expected, error.Message);
+    }
+
+    [Fact]
+    public void SourcesAndAddedParameters_AreStoredWithSettings_AndSurviveNewInstance()
+    {
+        var store = new JsonTwinSettingsStore(_directory);
+        var speed = new DataSource("modbus", "8", "pump-02");
+        var bearing = new ParameterDefinition("thermal", new ParameterDocument
+        {
+            Id = "bearing_temperature", Min = -40, Max = 150, Measure = "absolute",
+            Fixation = new FixationDocument { DeltaMin = 0.5 },
+            Source = new SourceDocument { Protocol = "modbus", Device = "pump-02", Address = "14" },
+        });
+
+        store.Save("pump-02", "voltage", new ParameterSettings(390, null));
+        store.SaveSource("pump-02", "speed", speed);
+        store.SaveSource("pump-02", "vibration", null);
+        store.SaveAdded("pump-02", bearing);
+
+        var reopened = new JsonTwinSettingsStore(_directory);
+        Assert.Equal(390, reopened.Load("pump-02")["voltage"].ExpertValue);
+        Assert.Equal(new Dictionary<string, DataSource?> { ["speed"] = speed, ["vibration"] = null }, reopened.LoadSources("pump-02"));
+        var added = Assert.Single(reopened.LoadAdded("pump-02"));
+        Assert.Equal(("thermal", "bearing_temperature", "14"), (added.AspectId, added.Parameter.Id, added.Parameter.Source!.Address));
+
+        using var document = JsonDocument.Parse(File.ReadAllText(store.FilePath("pump-02")));
+        Assert.Equal("read", document.RootElement.GetProperty("sources").GetProperty("speed").GetProperty("access").GetString());
+        Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("sources").GetProperty("vibration").ValueKind);
+    }
+
+    [Fact]
+    public void RemoveAdded_DropsParameterWithItsSettingsAndSource()
+    {
+        var store = new JsonTwinSettingsStore(_directory);
+        var definition = new ParameterDefinition("thermal", new ParameterDocument { Id = "x", Min = 0, Max = 1, Measure = "absolute" });
+        store.SaveAdded("pump-01", definition);
+        store.Save("pump-01", "x", new ParameterSettings(0.5, null));
+        store.SaveSource("pump-01", "x", new DataSource("mqtt", "plant/x"));
+        store.Save("pump-01", "voltage", new ParameterSettings(390, null));
+
+        store.RemoveAdded("pump-01", "x");
+
+        var reopened = new JsonTwinSettingsStore(_directory);
+        Assert.Empty(reopened.LoadAdded("pump-01"));
+        Assert.Empty(reopened.LoadSources("pump-01"));
+        Assert.Equal(["voltage"], reopened.Load("pump-01").Keys);
+    }
+
+    [Fact]
+    public void FileWithoutSourcesAndAddedParameters_KeepsDescription()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(Path.Combine(_directory, "pump-01.json"), """{ "parameters": { "speed": { "expert": 1450, "quality": null } } }""");
+
+        var store = new JsonTwinSettingsStore(_directory);
+
+        // Файл прежнего формата не снимает привязки, заданные описанием двойника.
+        Assert.Empty(store.LoadSources("pump-01"));
+        Assert.Empty(store.LoadAdded("pump-01"));
     }
 }
