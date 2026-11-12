@@ -51,13 +51,14 @@ public sealed class ComplexModel
     /// Квалиметрическая оценка текущего состояния: объект в целом оценивается по худшему
     /// статусу среди своих параметров и подсистем.
     /// </summary>
-    public TwinQuality Evaluate()
+    /// <param name="freshness">Проверка актуальности данных; <c>null</c> - возраст данных не учитывается.</param>
+    public TwinQuality Evaluate(Freshness? freshness = null)
     {
-        var own = Qualimetric.Evaluate(Parametric);
+        var own = Qualimetric.Evaluate(Parametric, freshness);
         if (_subsystems.Count == 0)
             return own;
 
-        var subsystems = _subsystems.Select(s => s.Evaluate()).ToList();
+        var subsystems = _subsystems.Select(s => s.Evaluate(freshness)).ToList();
         var statuses = subsystems.Select(s => s.Status);
         if (own.Parameters.Count > 0)
             statuses = statuses.Append(own.Status);

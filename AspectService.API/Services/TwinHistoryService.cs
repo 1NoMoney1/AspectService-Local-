@@ -154,22 +154,37 @@ public sealed class TwinHistoryService : BackgroundService
         if (_unsaved.Count == 0)
             return true;
 
-        try
+        // Значения записываются по параметрам: ошибка записи одного параметра не задерживает историю остальных.
+        var failed = new List<HistoryRecord>();
+        foreach (var parameter in _unsaved.GroupBy(r => (r.TwinId, r.ParameterId)).ToList())
         {
-            await _store.AppendAsync(_unsaved, cancellationToken);
-            _unsaved.Clear();
-            return true;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogError(ex, "Не удалось записать историю ({Count} значений), повтор при следующей записи", _unsaved.Count);
-            if (_unsaved.Count > MaxUnsaved)
+            var records = parameter.ToList();
+            try
             {
-                _logger.LogWarning("Отброшено {Count} самых старых незаписанных значений", _unsaved.Count - MaxUnsaved);
-                _unsaved.RemoveRange(0, _unsaved.Count - MaxUnsaved);
+                await _store.AppendAsync(records, cancellationToken);
             }
-
-            return false;
+            catch (ArgumentException ex)
+            {
+                // Такие значения не записать и при повторе (например, идентификатор не годится для имени каталога).
+                _logger.LogError("История параметра {TwinId}/{ParameterId} не записана и отброшена ({Count} значений): {Error}",
+                    parameter.Key.TwinId, parameter.Key.ParameterId, records.Count, ex.Message.Split('\n')[0]);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Не удалось записать историю параметра {TwinId}/{ParameterId} ({Count} значений), повтор при следующей записи",
+                    parameter.Key.TwinId, parameter.Key.ParameterId, records.Count);
+                failed.AddRange(records);
+            }
         }
+
+        _unsaved.Clear();
+        _unsaved.AddRange(failed);
+        if (_unsaved.Count > MaxUnsaved)
+        {
+            _logger.LogWarning("Отброшено {Count} самых старых незаписанных значений", _unsaved.Count - MaxUnsaved);
+            _unsaved.RemoveRange(0, _unsaved.Count - MaxUnsaved);
+        }
+
+        return _unsaved.Count == 0;
     }
 }

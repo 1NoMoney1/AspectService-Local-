@@ -40,6 +40,14 @@ public sealed class TwinIngestionService : BackgroundService
 
         var bindings = _sources.All;
         _logger.LogInformation("Привязано к точкам данных устройств параметров: {Count}", bindings.Count);
+        foreach (var binding in bindings.Where(b => b.Source.Writable))
+        {
+            foreach (var other in _sources.SharingPoint(binding))
+                _logger.LogWarning(
+                    "Точка данных {Source} с доступом на запись привязана к двум параметрам: {TwinId}/{ParameterId} и {OtherTwinId}/{OtherParameterId}. Команды в неё отклоняются",
+                    binding.Source, binding.TwinId, binding.ParameterId, other.TwinId, other.ParameterId);
+        }
+
         foreach (var binding in bindings.Where(b => !_adapters.Any(a => a.Serves(b.Source))))
             _logger.LogWarning("Для привязки {TwinId}/{ParameterId} ({Source}) нет драйвера протокола: значения не поступают",
                 binding.TwinId, binding.ParameterId, binding.Source);

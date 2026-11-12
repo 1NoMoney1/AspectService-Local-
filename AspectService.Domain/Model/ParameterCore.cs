@@ -17,6 +17,10 @@ public sealed record ParameterCore
     {
         if (string.IsNullOrWhiteSpace(id))
             throw new ArgumentException("Идентификатор параметра не задан.", nameof(id));
+        if (!IsValidId(id))
+            throw new ArgumentException(
+                $"Идентификатор параметра «{id}» некорректен: допустимы буквы, цифры, «_» и «-», первой - буква или «_», не больше {MaxIdLength} символов.",
+                nameof(id));
         if (!double.IsFinite(min) || !double.IsFinite(max) || min > max)
             throw new ArgumentException($"Некорректная область определения [{min}; {max}].");
 
@@ -31,6 +35,18 @@ public sealed record ParameterCore
             throw new ArgumentOutOfRangeException(nameof(init), init, "Значение по умолчанию вне области определения.");
         Init = init;
     }
+
+    /// <summary>Наибольшая длина идентификатора.</summary>
+    public const int MaxIdLength = 64;
+
+    /// <summary>
+    /// Идентификатор входит в имена топиков, файлов истории и адреса REST API, поэтому состоит только из букв,
+    /// цифр, «_» и «-» и начинается с буквы или «_».
+    /// </summary>
+    public static bool IsValidId(string id) =>
+        id.Length is > 0 and <= MaxIdLength
+        && (char.IsLetter(id[0]) || id[0] == '_')
+        && id.All(c => char.IsLetterOrDigit(c) || c is '_' or '-');
 
     /// <summary>Машинный идентификатор, уникальный в пределах объекта (например, <c>current</c>).</summary>
     public string Id { get; }

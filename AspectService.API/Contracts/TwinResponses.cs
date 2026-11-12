@@ -80,9 +80,12 @@ public sealed record CouplingResponse(
 /// <param name="Address">Адрес в схеме адресации протокола: номер регистра Modbus или топик MQTT.</param>
 /// <param name="Device">Подключение; null - подключение с идентификатором двойника.</param>
 /// <param name="Access">Read - только чтение, ReadWrite - чтение и запись.</param>
-public sealed record SourceResponse(string Protocol, string Address, string? Device, DataAccess Access)
+/// <param name="Format">Представление значения в точке данных; null - представление протокола по умолчанию (для modbus - float32).</param>
+/// <param name="Scale">Масштаб: значение параметра = значение точки данных × масштаб.</param>
+public sealed record SourceResponse(string Protocol, string Address, string? Device, DataAccess Access, string? Format = null, double Scale = 1)
 {
-    public static SourceResponse From(DataSource source) => new(source.Protocol, source.Address, source.Device, source.Access);
+    public static SourceResponse From(DataSource source) =>
+        new(source.Protocol, source.Address, source.Device, source.Access, source.Format, source.Scale);
 }
 
 /// <summary>Команда, переданная устройству.</summary>

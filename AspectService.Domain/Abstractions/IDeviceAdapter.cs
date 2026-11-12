@@ -35,6 +35,14 @@ public interface IDeviceAdapter
     bool Serves(DataSource source);
 
     /// <summary>
+    /// Проверяет привязку параметра двойника <paramref name="twinId"/> к точке данных перед тем, как её принять:
+    /// настроено ли подключение и, если устройство на связи, существует ли точка. Если устройство недоступно,
+    /// привязка принимается: её можно настроить заранее.
+    /// </summary>
+    /// <exception cref="DataSourceException">Точка данных недостижима: подключение не настроено или устройство её не отдаёт.</exception>
+    Task CheckAsync(string twinId, DataSource source, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Поток измерений от устройств. Подключение устанавливается в начале перечисления,
     /// восстанавливается при обрыве и закрывается при отмене.
     /// </summary>
@@ -50,3 +58,6 @@ public interface IDeviceAdapter
 
 /// <summary>Команду не удалось передать устройству.</summary>
 public sealed class DeviceCommandException(string message, Exception? innerException = null) : Exception(message, innerException);
+
+/// <summary>Привязка ведёт к точке данных, которой нет: подключение не настроено или устройство её не отдаёт.</summary>
+public sealed class DataSourceException(string message, Exception? innerException = null) : Exception(message, innerException);

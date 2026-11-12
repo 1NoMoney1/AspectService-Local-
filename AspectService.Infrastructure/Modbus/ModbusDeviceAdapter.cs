@@ -52,6 +52,43 @@ public sealed class ModbusDeviceAdapter : IDeviceAdapter
 
     public bool Serves(DataSource source) => source.Protocol == SourceProtocols.Modbus;
 
+    /// <summary>
+    /// Подключение должно быть настроено. Если устройство на связи, точка читается на пробу отдельным
+    /// подключением: привязка к регистрам, которых у устройства нет, отвергается сразу, а не остаётся
+    /// параметром без данных. Недоступное устройство проверить нельзя - привязка принимается.
+    /// </summary>
+    public async Task CheckAsync(string twinId, DataSource source, CancellationToken cancellationToken)
+    {
+        var deviceId = source.Device ?? twinId;
+        var device = _options.Devices.FirstOrDefault(d => d.DeviceId == deviceId)
+            ?? throw new DataSourceException(
+                $"Подключение к устройству Modbus «{deviceId}» не настроено (Modbus:Devices): есть {Known()}.");
+        if (!ModbusProtocol.TryParsePoint(source.Address, source.Format, out var address, out var format))
+            throw new DataSourceException($"Адрес «{source.Address}» или формат «{source.Format}» не подходит для Modbus.");
+
+        var count = ModbusProtocol.RegisterCount(format);
+        try
+        {
+            using var client = await ModbusTcpClient.ConnectAsync(device.Host, device.Port, device.Timeout, cancellationToken);
+            await client.ReadHoldingRegistersAsync(device.UnitId, address, count, cancellationToken);
+        }
+        catch (ModbusException ex)
+        {
+            throw new DataSourceException(
+                $"Устройство Modbus «{deviceId}» не отдаёт {Registers(address, count)}: {ex.Message}", ex);
+        }
+        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning("Привязка {TwinId} к {Source} принята без проверки: устройство {DeviceId} недоступно ({Error})",
+                twinId, source, deviceId, ex.Message);
+        }
+
+        string Known() => _options.Devices.Count == 0 ? "ни одного" : string.Join(", ", _options.Devices.Select(d => d.DeviceId));
+    }
+
+    private static string Registers(ushort address, ushort count) =>
+        count == 1 ? $"регистр {address}" : $"регистры {address}-{address + count - 1}";
+
     public async IAsyncEnumerable<DeviceReading> ReadAllAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var readings = Channel.CreateBounded<DeviceReading>(new BoundedChannelOptions(BufferCapacity)
@@ -81,7 +118,7 @@ public sealed class ModbusDeviceAdapter : IDeviceAdapter
     }
 
     /// <summary>
-    /// Записывает значение float32 в пару регистров точки данных. Команда ждёт ближайшего цикла опроса
+    /// Записывает значение в регистры точки данных в её формате и с учётом масштаба. Команда ждёт ближайшего цикла опроса
     /// устройства; если связи нет, она отменяется по истечении времени ожидания.
     /// </summary>
     public async Task WriteAsync(DeviceCommand command, CancellationToken cancellationToken)
@@ -90,10 +127,20 @@ public sealed class ModbusDeviceAdapter : IDeviceAdapter
         var options = _options.Devices.FirstOrDefault(d => d.DeviceId == device);
         if (options is null || !_writes.TryGetValue(device, out var queue))
             throw new DeviceCommandException($"Подключение к устройству Modbus «{device}» не настроено (Modbus:Devices).");
-        if (!ModbusProtocol.TryParseAddress(command.Source.Address, out var address))
-            throw new DeviceCommandException($"Адрес «{command.Source.Address}» не подходит для Modbus.");
+        if (!ModbusProtocol.TryParsePoint(command.Source.Address, command.Source.Format, out var address, out var format))
+            throw new DeviceCommandException($"Адрес «{command.Source.Address}» или формат «{command.Source.Format}» не подходит для Modbus.");
 
-        var write = new PendingWrite(address, (float)command.Value);
+        ushort[] registers;
+        try
+        {
+            registers = ModbusProtocol.Encode(format, command.Value / command.Source.Scale);
+        }
+        catch (ArgumentOutOfRangeException ex)
+        {
+            throw new DeviceCommandException($"Значение {command.Value} не записать в точку данных {command.Source}: {ex.Message.Split('\n')[0]}", ex);
+        }
+
+        var write = new PendingWrite(address, registers);
         queue.Writer.TryWrite(write);
 
         var timeout = options.PollInterval + options.Timeout;
@@ -173,19 +220,31 @@ public sealed class ModbusDeviceAdapter : IDeviceAdapter
     }
 
     /// <summary>Точки данных устройства из таблицы привязок; привязка с некорректным адресом пропускается.</summary>
-    private List<(SourceBinding Binding, ushort Address)> Points(string deviceId)
+    private List<Point> Points(string deviceId)
     {
-        var points = new List<(SourceBinding, ushort)>();
+        var points = new List<Point>();
         foreach (var binding in _sources.For(SourceProtocols.Modbus).Where(b => b.Device == deviceId))
         {
-            if (ModbusProtocol.TryParseAddress(binding.Source.Address, out var address))
-                points.Add((binding, address));
-            else if (_reported.TryAdd($"{binding.TwinId}/{binding.ParameterId}/{binding.Source.Address}", true))
-                _logger.LogWarning("Привязка {TwinId}/{ParameterId}: адрес «{Address}» не подходит для Modbus, параметр не опрашивается",
-                    binding.TwinId, binding.ParameterId, binding.Source.Address);
+            if (ModbusProtocol.TryParsePoint(binding.Source.Address, binding.Source.Format, out var address, out var format))
+                points.Add(new Point(binding, address, format));
+            else if (_reported.TryAdd($"{binding.TwinId}/{binding.ParameterId}/{binding.Source.Address}/{binding.Source.Format}", true))
+                _logger.LogWarning("Привязка {TwinId}/{ParameterId}: адрес «{Address}» или формат «{Format}» не подходит для Modbus, параметр не опрашивается",
+                    binding.TwinId, binding.ParameterId, binding.Source.Address, binding.Source.Format);
         }
 
         return points;
+    }
+
+    /// <summary>Точка данных устройства: привязка, первый регистр и формат значения.</summary>
+    private readonly record struct Point(SourceBinding Binding, ushort Address, ModbusFormat Format)
+    {
+        public ushort Count => ModbusProtocol.RegisterCount(Format);
+
+        /// <summary>Адрес, следующий за последним регистром значения.</summary>
+        public int End => Address + Count;
+
+        /// <summary>Значение параметра: значение точки данных с учётом масштаба.</summary>
+        public double Value(ReadOnlySpan<ushort> registers) => ModbusProtocol.Decode(Format, registers) * Binding.Source.Scale;
     }
 
     /// <summary>Выполняет накопившиеся команды. Ошибка связи прерывает цикл; исключение устройства относится только к своей команде.</summary>
@@ -195,10 +254,9 @@ public sealed class ModbusDeviceAdapter : IDeviceAdapter
         {
             if (!write.Completion.Task.IsCompleted)
             {
-                var (high, low) = ModbusProtocol.ToRegisters(write.Value);
                 try
                 {
-                    await client.WriteRegistersAsync(device.UnitId, write.Address, [high, low], cancellationToken);
+                    await client.WriteRegistersAsync(device.UnitId, write.Address, write.Registers, cancellationToken);
                     write.Completion.TrySetResult();
                 }
                 catch (ModbusException ex)
@@ -218,29 +276,32 @@ public sealed class ModbusDeviceAdapter : IDeviceAdapter
     private async Task ReadPointsAsync(
         ModbusTcpClient client,
         ModbusDeviceOptions device,
-        IReadOnlyList<(SourceBinding Binding, ushort Address)> points,
+        IReadOnlyList<Point> points,
         ChannelWriter<DeviceReading> writer,
         CancellationToken cancellationToken)
     {
         var ordered = points.OrderBy(p => p.Address).ToList();
         for (var first = 0; first < ordered.Count;)
         {
+            // Блок - соседние точки, вместе занимающие не больше одного запроса; точки могут перекрываться.
             var start = ordered[first].Address;
+            var end = ordered[first].End;
             var last = first;
-            while (last + 1 < ordered.Count && ordered[last + 1].Address + 2 - start <= ModbusProtocol.MaxReadCount)
+            while (last + 1 < ordered.Count && Math.Max(end, ordered[last + 1].End) - start <= ModbusProtocol.MaxReadCount)
+            {
                 last++;
+                end = Math.Max(end, ordered[last].End);
+            }
 
-            var count = (ushort)(ordered[last].Address + 2 - start);
             try
             {
-                var registers = await client.ReadHoldingRegistersAsync(device.UnitId, start, count, cancellationToken);
+                var registers = await client.ReadHoldingRegistersAsync(device.UnitId, start, (ushort)(end - start), cancellationToken);
                 var timestamp = _timeProvider.GetUtcNow();
                 for (var i = first; i <= last; i++)
                 {
-                    var (binding, address) = ordered[i];
-                    var offset = address - start;
-                    var value = ModbusProtocol.FromRegisters(registers[offset], registers[offset + 1]);
-                    writer.TryWrite(new DeviceReading(binding.TwinId, binding.AspectId, binding.ParameterId, value, timestamp));
+                    var point = ordered[i];
+                    var value = point.Value(registers.AsSpan(point.Address - start, point.Count));
+                    writer.TryWrite(new DeviceReading(point.Binding.TwinId, point.Binding.AspectId, point.Binding.ParameterId, value, timestamp));
                 }
             }
             catch (ModbusException)
@@ -248,7 +309,7 @@ public sealed class ModbusDeviceAdapter : IDeviceAdapter
                 // Устройство отвергло блок (например, в нём регистр, которого у устройства нет): точки читаются
                 // по одной, чтобы ошибочная привязка не остановила опрос остальных параметров.
                 for (var i = first; i <= last; i++)
-                    await ReadPointAsync(client, device, ordered[i].Binding, ordered[i].Address, writer, cancellationToken);
+                    await ReadPointAsync(client, device, ordered[i], writer, cancellationToken);
             }
 
             first = last + 1;
@@ -258,31 +319,30 @@ public sealed class ModbusDeviceAdapter : IDeviceAdapter
     private async Task ReadPointAsync(
         ModbusTcpClient client,
         ModbusDeviceOptions device,
-        SourceBinding binding,
-        ushort address,
+        Point point,
         ChannelWriter<DeviceReading> writer,
         CancellationToken cancellationToken)
     {
+        var binding = point.Binding;
         try
         {
-            var registers = await client.ReadHoldingRegistersAsync(device.UnitId, address, 2, cancellationToken);
-            var value = ModbusProtocol.FromRegisters(registers[0], registers[1]);
-            writer.TryWrite(new DeviceReading(binding.TwinId, binding.AspectId, binding.ParameterId, value, _timeProvider.GetUtcNow()));
+            var registers = await client.ReadHoldingRegistersAsync(device.UnitId, point.Address, point.Count, cancellationToken);
+            writer.TryWrite(new DeviceReading(binding.TwinId, binding.AspectId, binding.ParameterId, point.Value(registers), _timeProvider.GetUtcNow()));
         }
         catch (ModbusException ex)
         {
-            if (_reported.TryAdd($"{binding.TwinId}/{binding.ParameterId}/{device.DeviceId}:{address}", true))
-                _logger.LogWarning("Привязка {TwinId}/{ParameterId}: устройство {DeviceId} не отдаёт регистры {Address}-{Next}: {Error}",
-                    binding.TwinId, binding.ParameterId, device.DeviceId, address, address + 1, ex.Message);
+            if (_reported.TryAdd($"{binding.TwinId}/{binding.ParameterId}/{device.DeviceId}:{point.Address}", true))
+                _logger.LogWarning("Привязка {TwinId}/{ParameterId}: устройство {DeviceId} не отдаёт {Registers}: {Error}",
+                    binding.TwinId, binding.ParameterId, device.DeviceId, Registers(point.Address, point.Count), ex.Message);
         }
     }
 
     /// <summary>Команда, ожидающая цикла опроса.</summary>
-    private sealed class PendingWrite(ushort address, float value)
+    private sealed class PendingWrite(ushort address, ushort[] registers)
     {
         public ushort Address { get; } = address;
 
-        public float Value { get; } = value;
+        public ushort[] Registers { get; } = registers;
 
         public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }

@@ -47,6 +47,12 @@ public sealed class MqttDeviceAdapter : IDeviceAdapter
 
     public bool Serves(DataSource source) => source.Protocol == SourceProtocols.Mqtt || _options.ViaGateway;
 
+    /// <summary>
+    /// Топик нельзя проверить заранее: устройство может начать публиковать в него позже. Точки других протоколов
+    /// на узле двойников проверяет шлюз сбора: он сообщает об ошибке в своём журнале.
+    /// </summary>
+    public Task CheckAsync(string twinId, DataSource source, CancellationToken cancellationToken) => Task.CompletedTask;
+
     /// <summary>Топик, из которого приходят значения точки данных.</summary>
     public string Topic(string twinId, string aspectId, string parameterId, DataSource source) =>
         source.Protocol == SourceProtocols.Mqtt ? source.Address : MqttTopics.Build(_options.TopicPrefix, twinId, aspectId, parameterId);
@@ -99,7 +105,7 @@ public sealed class MqttDeviceAdapter : IDeviceAdapter
         var topic = MqttTopics.Command(Topic(command.TwinId, command.AspectId, command.ParameterId, command.Source));
         var message = new MqttApplicationMessageBuilder()
             .WithTopic(topic)
-            .WithPayload(new ReadingPayload(command.Value, _timeProvider.GetUtcNow()).ToJson())
+            .WithPayload(new ReadingPayload(ToPoint(command.Value, command.Source), _timeProvider.GetUtcNow()).ToJson())
             .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce)
             .Build();
         try
@@ -235,8 +241,13 @@ public sealed class MqttDeviceAdapter : IDeviceAdapter
         }
 
         foreach (var binding in bindings)
-            yield return new DeviceReading(binding.TwinId, binding.AspectId, binding.ParameterId, value, timestamp ?? _timeProvider.GetUtcNow());
+            yield return new DeviceReading(binding.TwinId, binding.AspectId, binding.ParameterId, FromPoint(value, binding.Source), timestamp ?? _timeProvider.GetUtcNow());
     }
+
+    // Масштаб точки другого протокола применяет шлюз сбора: в топиках по схеме идут значения параметра.
+    private static double FromPoint(double value, DataSource source) => source.Protocol == SourceProtocols.Mqtt ? value * source.Scale : value;
+
+    private static double ToPoint(double value, DataSource source) => source.Protocol == SourceProtocols.Mqtt ? value / source.Scale : value;
 
     private async Task DisconnectAsync(IMqttClient client)
     {

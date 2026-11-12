@@ -81,6 +81,26 @@ public class DistributedApiTests
     }
 
     [Fact]
+    public async Task SilentDevices_MakeTwinsAndStationUnknown_NotNormalByLastValues()
+    {
+        await using var cluster = Cluster.Start(new Dictionary<string, string?> { ["Twins:StaleAfter"] = "00:00:02" });
+        await cluster.WaitForAsync<TwinQualityResponse>($"{Station}/quality", q => q.Status == QualityStatus.Normal, "станция в норме");
+
+        // Устройства замолчали: узлы двойников работают, но данных нет. Реплики насосов на узле станции тоже устаревают.
+        await cluster.StopAsync("devices");
+
+        var station = await cluster.WaitForAsync<TwinQualityResponse>(
+            $"{Station}/quality",
+            q => q.Status == QualityStatus.Unknown && q.Subsystems.All(s => s.Status == QualityStatus.Unknown),
+            "станция и насосы без свежих данных");
+        Assert.All(station.Parameters, p => Assert.StartsWith("данные устарели", p.Reason));
+
+        var twins = await cluster.WaitForAsync<List<TwinSummaryResponse>>(
+            "/api/twins", list => list.All(t => t.Status == QualityStatus.Unknown), "двойники без свежих данных");
+        Assert.Equal(3, twins.Count);
+    }
+
+    [Fact]
     public async Task Gateway_ServesDashboard()
     {
         await using var cluster = Cluster.Start();

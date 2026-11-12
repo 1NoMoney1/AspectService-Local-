@@ -226,7 +226,7 @@ public static class DependencyInjection
             try
             {
                 if (source is not null)
-                    SourceProtocols.Validate(source);
+                    SourceProtocols.Validate(source, model.Parametric.GetParameter(parameterId).Core.Type);
                 model.Parametric.SetSource(parameterId, source);
             }
             catch (Exception ex) when (ex is ArgumentException or KeyNotFoundException or InvalidOperationException)

@@ -24,8 +24,25 @@ public sealed record DataSource
     /// настроек <c>Modbus:Devices</c>); <c>null</c> - подключение с идентификатором двойника.
     /// </param>
     /// <param name="access">Только чтение или чтение и запись.</param>
-    public DataSource(string protocol, string address, string? device = null, DataAccess access = DataAccess.Read)
+    /// <param name="format">
+    /// Представление значения в точке данных, если протокол их различает (для Modbus - <c>float32</c>,
+    /// <c>int16</c>, <c>uint16</c>, <c>int32</c>, <c>uint32</c>); <c>null</c> - представление протокола по умолчанию.
+    /// </param>
+    /// <param name="scale">
+    /// Масштаб: значение параметра = значение точки данных × масштаб (например, 0,1 для температуры,
+    /// которую устройство передаёт в десятых долях градуса).
+    /// </param>
+    public DataSource(
+        string protocol,
+        string address,
+        string? device = null,
+        DataAccess access = DataAccess.Read,
+        string? format = null,
+        double scale = 1)
     {
+        if (!double.IsFinite(scale) || scale == 0)
+            throw new ArgumentException($"Масштаб источника должен быть конечным числом, отличным от нуля, а не {scale}.", nameof(scale));
+
         if (string.IsNullOrWhiteSpace(protocol))
             throw new ArgumentException("Протокол источника не задан.", nameof(protocol));
         if (string.IsNullOrWhiteSpace(address))
@@ -37,6 +54,8 @@ public sealed record DataSource
         Address = address.Trim();
         Device = string.IsNullOrWhiteSpace(device) ? null : device.Trim();
         Access = access;
+        Format = string.IsNullOrWhiteSpace(format) ? null : format.Trim().ToLowerInvariant();
+        Scale = scale;
     }
 
     public string Protocol { get; }
@@ -47,9 +66,13 @@ public sealed record DataSource
 
     public DataAccess Access { get; }
 
+    public string? Format { get; }
+
+    public double Scale { get; }
+
     /// <summary>Можно ли передать в точку данных новое значение.</summary>
     public bool Writable => Access == DataAccess.ReadWrite;
 
     public override string ToString() =>
-        $"{Protocol}:{(Device is null ? "" : Device + "/")}{Address}{(Writable ? " (чтение и запись)" : "")}";
+        $"{Protocol}:{(Device is null ? "" : Device + "/")}{Address}{(Format is null ? "" : " " + Format)}{(Writable ? " (чтение и запись)" : "")}";
 }

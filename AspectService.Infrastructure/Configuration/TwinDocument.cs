@@ -89,8 +89,8 @@ public sealed class QualityDocument
 
 /// <summary>
 /// Привязка параметра к точке данных устройства (тегу): протокол, подключение, адрес и доступ.
-/// Адрес записан в схеме адресации протокола: для <c>modbus</c> - номер первого из двух holding-регистров
-/// со значением float32, для <c>mqtt</c> - топик.
+/// Адрес записан в схеме адресации протокола: для <c>modbus</c> - номер первого holding-регистра значения,
+/// для <c>mqtt</c> - топик.
 /// </summary>
 public sealed class SourceDocument
 {
@@ -106,15 +106,33 @@ public sealed class SourceDocument
     /// <summary><c>read</c> - только чтение, <c>readWrite</c> - модель может передавать устройству новое значение.</summary>
     public DataAccess Access { get; set; } = DataAccess.Read;
 
-    public static SourceDocument From(DataSource source) =>
-        new() { Protocol = source.Protocol, Address = source.Address, Device = source.Device, Access = source.Access };
+    /// <summary>
+    /// Представление значения в точке данных. Для <c>modbus</c>: <c>float32</c> (по умолчанию, два регистра),
+    /// <c>int16</c>, <c>uint16</c> (один регистр), <c>int32</c>, <c>uint32</c> (два регистра). Для <c>mqtt</c> не задаётся.
+    /// </summary>
+    public string? Format { get; set; }
 
-    /// <exception cref="ArgumentException">Не задан протокол или адрес.</exception>
+    /// <summary>Масштаб: значение параметра = значение точки данных × масштаб; по умолчанию 1.</summary>
+    public double? Scale { get; set; }
+
+    public static SourceDocument From(DataSource source) => new()
+    {
+        Protocol = source.Protocol,
+        Address = source.Address,
+        Device = source.Device,
+        Access = source.Access,
+        Format = source.Format,
+        Scale = source.Scale == 1 ? null : source.Scale,
+    };
+
+    /// <exception cref="ArgumentException">Не задан протокол или адрес либо масштаб некорректен.</exception>
     public DataSource ToSource() =>
         new(Protocol ?? throw new ArgumentException("не задано поле source.protocol."),
             Address ?? throw new ArgumentException("не задано поле source.address."),
             Device,
-            Access);
+            Access,
+            Format,
+            Scale ?? 1);
 }
 
 /// <summary>Параметр, добавляемый к двойнику во время работы: аспект и описание в формате файла двойника.</summary>

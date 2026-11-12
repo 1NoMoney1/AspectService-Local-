@@ -189,6 +189,156 @@ public class SourcesAndCommandsApiTests
         Assert.Contains(expected, (await response.Content.ReadFromJsonAsync<ProblemDetails>())!.Detail);
     }
 
+    [Theory]
+    [InlineData("нет-такого", "14", null, "Подключение к устройству Modbus «нет-такого» не настроено")]
+    [InlineData("pump-02", "500", null, "не отдаёт регистры 500-501")]
+    [InlineData("pump-02", "15", null, "не отдаёт регистры 15-16")]
+    [InlineData("pump-02", "14", "double", "формат «double» не подходит")]
+    public async Task Source_PointingNowhere_IsRejectedAtOnce(string device, string address, string? format, string expected)
+    {
+        await using var api = new ApiFactory();
+        await api.WaitForAsync<ParameterResponse>("/api/twins/pump-02/parameters/vibration", p => p.Coupling.Measured is not null, "данные pump-02");
+
+        var response = await api.PutAsync("/api/twins/pump-02/parameters/vibration/source", new { protocol = "modbus", device, address, format });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains(expected, (await response.Content.ReadFromJsonAsync<ProblemDetails>())!.Detail);
+        Assert.Equal("10", (await api.GetAsync<ParameterResponse>("/api/twins/pump-02/parameters/vibration")).Coupling.Source!.Address);
+    }
+
+    [Fact]
+    public async Task Source_HasFormatAndScaleOfDataPoint()
+    {
+        await using var api = new ApiFactory();
+
+        // Старшее слово вещественного значения, прочитанное как целое с масштабом: формат и масштаб применяет драйвер.
+        var bound = await ReadAsync<ParameterResponse>(await api.PutAsync(
+            "/api/twins/pump-02/parameters/vibration/source", new { protocol = "modbus", device = "pump-02", address = "10", format = "UInt16", scale = 0.001 }));
+
+        Assert.Equal(("uint16", 0.001), (bound.Coupling.Source!.Format, bound.Coupling.Source.Scale));
+        var vibration = await api.WaitForAsync<ParameterResponse>(
+            "/api/twins/pump-02/parameters/vibration", p => p.Coupling.Measured > 10, "значение в формате uint16");
+        Assert.InRange(vibration.Coupling.Measured!.Value, 16.2, 16.5);
+    }
+
+    [Theory]
+    [InlineData("integer", null, HttpStatusCode.BadRequest)]
+    [InlineData("integer", "int16", HttpStatusCode.Created)]
+    public async Task IntegerParameter_NeedsIntegerFormatOfDataPoint(string type, string? format, HttpStatusCode expected)
+    {
+        await using var api = new ApiFactory();
+
+        var response = await api.CreateClient().PostAsJsonAsync("/api/twins/pump-02/parameters", new
+        {
+            aspectId = "mechanical",
+            parameter = new
+            {
+                id = "counter", type, min = -40000, max = 40000, measure = "absolute", fixation = new { deltaMin = 1 },
+                source = new { protocol = "modbus", device = "pump-02", address = "14", format },
+            },
+        }, ApiFactory.Json);
+
+        Assert.Equal(expected, response.StatusCode);
+        if (expected == HttpStatusCode.BadRequest)
+            Assert.Contains("нужен целочисленный формат", (await response.Content.ReadFromJsonAsync<ProblemDetails>())!.Detail);
+        else
+            await api.WaitForAsync<ParameterResponse>("/api/twins/pump-02/parameters/counter", p => p.Coupling.Measured is not null, "целое значение");
+    }
+
+    [Theory]
+    [InlineData("ReadWrite")]
+    [InlineData("Read")]
+    public async Task WritablePoint_HasSingleParameter_SoCommandLimitsCannotBeBypassed(string access)
+    {
+        await using var api = new ApiFactory();
+
+        // Частота вращения допускает до 1600 об/мин, уставка - до 1500: через неё команду 1600 не передать.
+        var response = await api.PutAsync(
+            "/api/twins/pump-02/parameters/speed/source", new { protocol = "modbus", device = "pump-02", address = "12", access });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("уже привязана к параметру «pump-02/speed_setpoint»", (await response.Content.ReadFromJsonAsync<ProblemDetails>())!.Detail);
+
+        var command = await api.CreateClient().PostAsJsonAsync("/api/twins/pump-02/parameters/speed/command", new { value = 1600 }, ApiFactory.Json);
+        Assert.Equal(HttpStatusCode.BadRequest, command.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData("a b+#")]
+    [InlineData("a/b")]
+    public async Task AddParameter_WithUnsafeId_IsRejected(string id)
+    {
+        await using var api = new ApiFactory();
+
+        var response = await api.CreateClient().PostAsJsonAsync("/api/twins/pump-02/parameters", new
+        {
+            aspectId = "thermal",
+            parameter = new { id, min = 0, max = 100, measure = "absolute", fixation = new { deltaMin = 0.1 } },
+        }, ApiFactory.Json);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("некорректен", (await response.Content.ReadFromJsonAsync<ProblemDetails>())!.Detail);
+        Assert.False(File.Exists(Path.Combine(api.SettingsDirectory, "pump-02.json")));
+    }
+
+    [Fact]
+    public async Task HistoryOfOtherParameters_IsWritten_WhenOneParameterCannotBeSaved()
+    {
+        var dataDirectory = ApiFactory.NewDataDirectory();
+        try
+        {
+            // На месте каталога истории напряжения лежит файл: историю этого параметра записать нельзя.
+            var pump = Path.Combine(dataDirectory, "history", "pump-01");
+            Directory.CreateDirectory(pump);
+            File.WriteAllText(Path.Combine(pump, "voltage"), "");
+
+            await using var api = new ApiFactory(dataDirectory);
+            await TwinsApiTests.WaitForAllMeasuredAsync(api);
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            while (!Directory.Exists(Path.Combine(pump, "current")) || !Directory.Exists(Path.Combine(dataDirectory, "history", "station-01", "total_power")))
+                await Task.Delay(100, timeout.Token);
+
+            Assert.NotEmpty(Directory.GetFiles(Path.Combine(pump, "current"), "*.jsonl"));
+            Assert.True(File.Exists(Path.Combine(pump, "voltage")));
+        }
+        finally
+        {
+            ApiFactory.DeleteDataDirectory(dataDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task ParameterWithoutFreshData_IsUnknown_NotJudgedByLastValue()
+    {
+        await using var api = new ApiFactory(settings: new Dictionary<string, string?> { ["Twins:StaleAfter"] = "00:00:01" });
+        const string Pump = "/api/twins/pump-02";
+        await api.WaitForAsync<TwinQualityResponse>($"{Pump}/quality", q => q.Status == QualityStatus.Normal, "pump-02 в норме");
+
+        // Датчик тока «отключается»: привязка снята, последнее значение остаётся в модели.
+        await ReadAsync<ParameterResponse>(await api.CreateClient().DeleteAsync($"{Pump}/parameters/current/source"));
+
+        var current = await api.WaitForAsync<ParameterResponse>(
+            $"{Pump}/parameters/current", p => p.Quality.Status == QualityStatus.Unknown, "ток без свежих данных");
+        Assert.StartsWith("данные устарели: нет обновления", current.Quality.Reason);
+        Assert.InRange(current.Coupling.Measured!.Value, 20, 24);
+
+        // Мощность вычисляется по току, поэтому тоже не может считаться актуальной; остальные параметры в норме.
+        var quality = await api.WaitForAsync<TwinQualityResponse>(
+            $"{Pump}/quality", q => q.Parameters.Single(p => p.ParameterId == "active_power").Status == QualityStatus.Unknown, "мощность по устаревшему току");
+        Assert.Equal(QualityStatus.Unknown, quality.Status);
+        Assert.Equal(QualityStatus.Normal, quality.Parameters.Single(p => p.ParameterId == "voltage").Status);
+
+        var station = await api.GetAsync<TwinQualityResponse>("/api/twins/station-01/quality");
+        Assert.Equal(QualityStatus.Unknown, station.Status);
+        Assert.Equal(QualityStatus.Unknown, station.Parameters.Single(p => p.ParameterId == "total_power").Status);
+
+        // Связь восстановлена: оценка снова по текущему значению.
+        await ReadAsync<ParameterResponse>(await api.PutAsync($"{Pump}/parameters/current/source", new { protocol = "modbus", device = "pump-02", address = "2" }));
+        await api.WaitForAsync<TwinQualityResponse>($"{Pump}/quality", q => q.Status == QualityStatus.Normal, "pump-02 снова в норме");
+    }
+
     private static async Task<T> ReadAsync<T>(HttpResponseMessage response)
     {
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);

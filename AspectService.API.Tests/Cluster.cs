@@ -26,8 +26,11 @@ public sealed class Cluster : IAsyncDisposable
     private readonly int _mqttPort = FreeTcpPort();
     private readonly int _modbusPort = FreeTcpPort();
 
-    private Cluster()
+    private readonly IReadOnlyDictionary<string, string?> _settings;
+
+    private Cluster(IReadOnlyDictionary<string, string?>? settings)
     {
+        _settings = settings ?? new Dictionary<string, string?>();
     }
 
     /// <summary>Каталог данных: архив истории в <c>history</c>, настройки узлов в <c>settings-{узел}</c>.</summary>
@@ -40,11 +43,12 @@ public sealed class Cluster : IAsyncDisposable
     /// Тестовые сборки работают параллельно, и выбранный порт может занять другой процесс:
     /// тогда кластер запускается заново на других портах.
     /// </remarks>
-    public static Cluster Start()
+    /// <param name="settings">Дополнительные настройки всех узлов.</param>
+    public static Cluster Start(IReadOnlyDictionary<string, string?>? settings = null)
     {
         for (var attempt = 1; ; attempt++)
         {
-            var cluster = new Cluster();
+            var cluster = new Cluster(settings);
             try
             {
                 return cluster.StartNodes();
@@ -174,6 +178,8 @@ public sealed class Cluster : IAsyncDisposable
         settings["Mqtt:Port"] = _mqttPort.ToString();
         settings["Mqtt:ReconnectDelay"] = "00:00:00.100";
         settings["Node:AnnounceInterval"] = "00:00:01";
+        foreach (var (key, value) in _settings)
+            settings[key] = value;
 
         var node = new ClusterNode(settings, () => new ClusterHandler(this));
         _nodes[name] = node;

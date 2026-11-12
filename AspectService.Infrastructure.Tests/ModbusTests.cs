@@ -105,16 +105,95 @@ public class ModbusTests
     }
 
     [Theory]
-    [InlineData("0", true)]
-    [InlineData("12", true)]
-    [InlineData("65534", true)]
-    [InlineData("65535", false)]
-    [InlineData("-1", false)]
-    [InlineData("HR8", false)]
-    [InlineData("", false)]
-    public void Address_IsNumberOfFirstRegister(string address, bool valid)
+    [InlineData("0", null, true)]
+    [InlineData("12", "float32", true)]
+    [InlineData("65534", null, true)]
+    [InlineData("65535", null, false)]
+    [InlineData("65535", "uint16", true)]
+    [InlineData("65535", "int32", false)]
+    [InlineData("-1", null, false)]
+    [InlineData("HR8", null, false)]
+    [InlineData("", null, false)]
+    [InlineData("8", "double", false)]
+    [InlineData("8", "1", false)]
+    public void Point_IsFirstRegisterAndFormat_AndFitsAddressSpace(string address, string? format, bool valid)
     {
-        Assert.Equal(valid, ModbusProtocol.TryParseAddress(address, out _));
+        Assert.Equal(valid, ModbusProtocol.TryParsePoint(address, format, out _, out _));
+    }
+
+    [Theory]
+    [InlineData(ModbusFormat.Int16, -40, new ushort[] { 0xFFD8 })]
+    [InlineData(ModbusFormat.UInt16, 65535, new ushort[] { 0xFFFF })]
+    [InlineData(ModbusFormat.Int32, -2, new ushort[] { 0xFFFF, 0xFFFE })]
+    [InlineData(ModbusFormat.UInt32, 70000, new ushort[] { 0x0001, 0x1170 })]
+    [InlineData(ModbusFormat.Float32, 1, new ushort[] { 0x3F80, 0x0000 })]
+    public void Formats_RoundTrip(ModbusFormat format, double value, ushort[] registers)
+    {
+        Assert.Equal(registers, ModbusProtocol.Encode(format, value));
+        Assert.Equal(value, ModbusProtocol.Decode(format, registers));
+    }
+
+    [Theory]
+    [InlineData(ModbusFormat.Int16, 40000)]
+    [InlineData(ModbusFormat.UInt16, -1)]
+    [InlineData(ModbusFormat.UInt32, double.NaN)]
+    public void IntegerFormats_RejectValuesOutOfRange(ModbusFormat format, double value)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => ModbusProtocol.Encode(format, value));
+    }
+
+    [Fact]
+    public async Task Adapter_ReadsAndWritesIntegerPointsWithScale()
+    {
+        // Устройство стороннего производителя: температура в десятых долях градуса (int16) и счётчик пусков (uint32).
+        await using var server = new ModbusTcpServer(IPAddress.Loopback, 0, 1, 10, (_, _) => null);
+        server.WriteRegisters(3, [unchecked((ushort)-125)]);
+        server.WriteRegisters(4, [0x0001, 0x1170]);
+        server.Start();
+
+        var temperature = new DataSource("modbus", "3", access: DataAccess.ReadWrite, format: "int16", scale: 0.1);
+        var sources = new SourceRegistry();
+        sources.Set(new SourceBinding("pump-02", "thermal", "temperature", temperature));
+        sources.Set(new SourceBinding("pump-02", "mechanical", "starts", new DataSource("modbus", "4", format: "uint32")));
+        var adapter = Adapter(server.Port, sources);
+        using var timeout = new CancellationTokenSource(Timeout);
+        await using var readings = adapter.ReadAllAsync(timeout.Token).GetAsyncEnumerator(timeout.Token);
+
+        var values = new Dictionary<string, double>();
+        while (values.Count < 2 && await readings.MoveNextAsync())
+            values[readings.Current.ParameterId] = readings.Current.Value;
+        Assert.Equal(-12.5, values["temperature"], 9);
+        Assert.Equal(70000, values["starts"]);
+
+        await adapter.WriteAsync(new DeviceCommand("pump-02", "thermal", "temperature", temperature, 21.5), timeout.Token);
+        using var client = await ModbusTcpClient.ConnectAsync("127.0.0.1", server.Port, TimeSpan.FromSeconds(2), default);
+        Assert.Equal(new ushort[] { 215 }, await client.ReadHoldingRegistersAsync(1, 3, 1, default));
+
+        var tooLarge = await Assert.ThrowsAsync<DeviceCommandException>(
+            () => adapter.WriteAsync(new DeviceCommand("pump-02", "thermal", "temperature", temperature, 5000), timeout.Token));
+        Assert.Contains("не помещается", tooLarge.Message);
+    }
+
+    [Fact]
+    public async Task Check_RejectsUnknownConnectionAndPointsDeviceDoesNotHave_ButAcceptsUnreachableDevice()
+    {
+        await using var server = StartServer(unitId: 1, registerCount: 16);
+        var adapter = Adapter(server.Port);
+
+        await adapter.CheckAsync("pump-02", new DataSource("modbus", "14"), default);
+        await adapter.CheckAsync("pump-02", new DataSource("modbus", "15", format: "uint16"), default);
+
+        var noConnection = await Assert.ThrowsAsync<DataSourceException>(
+            () => adapter.CheckAsync("pump-02", new DataSource("modbus", "14", "pump-03"), default));
+        Assert.Contains("«pump-03» не настроено", noConnection.Message);
+        Assert.Contains("pump-02", noConnection.Message);
+
+        var noRegister = await Assert.ThrowsAsync<DataSourceException>(
+            () => adapter.CheckAsync("pump-02", new DataSource("modbus", "15"), default));
+        Assert.Contains("регистры 15-16", noRegister.Message);
+
+        // Устройство выключено: проверить точку нельзя, привязку можно настроить заранее.
+        await Adapter(FreeTcpPort()).CheckAsync("pump-02", new DataSource("modbus", "500"), default);
     }
 
     [Fact]

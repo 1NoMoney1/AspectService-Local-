@@ -125,6 +125,35 @@ public sealed class TwinObject
         _parameters.TryGetValue(id, out parameter!);
 
     /// <summary>
+    /// Момент, на который актуальны данные параметра: для первичного - время последнего измерения,
+    /// для вторичного - самое раннее из времён его входов (в том числе параметров подсистем). Вторичный
+    /// параметр пересчитывается при изменении любого входа, поэтому свежее вычисление ещё не значит,
+    /// что свежи все данные, по которым оно сделано.
+    /// </summary>
+    /// <returns><c>null</c>, если значения ещё нет.</returns>
+    public DateTimeOffset? DataTimestamp(string parameterId)
+    {
+        var parameter = GetParameter(parameterId);
+        if (parameter.Coupling.Operator is not EvalCoupling eval)
+            return parameter.Temporal.Current?.Timestamp;
+        if (parameter.Temporal.Current is null)
+            return null;
+
+        DateTimeOffset? oldest = null;
+        foreach (var input in eval.Inputs)
+        {
+            var separator = input.IndexOf(SubsystemSeparator);
+            var owner = separator < 0 ? this : _children.First(c => c.Id == input[..separator]);
+            if (owner.DataTimestamp(input[(separator + 1)..]) is not { } updated)
+                return null;
+            if (oldest is null || updated < oldest)
+                oldest = updated;
+        }
+
+        return oldest;
+    }
+
+    /// <summary>
     /// Удаляет параметр. Параметр, от которого зависят формулы Eval этого объекта или его надсистемы,
     /// удалить нельзя: сначала нужно удалить зависящие от него параметры.
     /// </summary>

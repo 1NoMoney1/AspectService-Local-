@@ -228,6 +228,10 @@ public class TwinDocumentLoaderTests
     [InlineData("""{ "protocol": "modbus", "address": "HR8" }""", "не подходит для Modbus")]
     [InlineData("""{ "protocol": "mqtt", "address": "aspect/devices/+/speed" }""", "не подходит для MQTT")]
     [InlineData("""{ "protocol": "modbus" }""", "source.address")]
+    [InlineData("""{ "protocol": "modbus", "address": "8", "format": "double" }""", "формат «double» не подходит для Modbus")]
+    [InlineData("""{ "protocol": "modbus", "address": "65535" }""", "выходит за последний регистр")]
+    [InlineData("""{ "protocol": "mqtt", "address": "plant/x", "format": "int16" }""", "формат не задаётся")]
+    [InlineData("""{ "protocol": "modbus", "address": "8", "scale": 0 }""", "Масштаб")]
     public void Load_ReportsInvalidSource(string source, string expected)
     {
         var json = $$"""{ "id": "t", "aspects": [ { "id": "a", "parameters": [ { "id": "x", "min": 0, "max": 1, "measure": "absolute", "fixation": { "deltaMin": 0.1 }, "source": {{source}} } ] } ] }""";
@@ -236,6 +240,46 @@ public class TwinDocumentLoaderTests
 
         Assert.Contains("параметр «x»", error.Message);
         Assert.Contains(expected, error.Message);
+    }
+
+    [Theory]
+    [InlineData("integer", null, false)]
+    [InlineData("boolean", "float32", false)]
+    [InlineData("integer", "int16", true)]
+    [InlineData("boolean", "uint16", true)]
+    [InlineData("real", "int32", true)]
+    public void Load_RequiresIntegerFormatForIntegerParameter(string type, string? format, bool valid)
+    {
+        var formatField = format is null ? "" : $", \"format\": \"{format}\"";
+        var json = $$"""{ "id": "t", "aspects": [ { "id": "a", "parameters": [ { "id": "x", "type": "{{type}}", "min": 0, "max": 1, "measure": "absolute", "fixation": { "deltaMin": 0.1 }, "source": { "protocol": "modbus", "address": "8"{{formatField}} } } ] } ] }""";
+
+        if (valid)
+        {
+            Assert.Equal(format, TwinDocumentLoader.Load(json).Parametric.GetParameter("x").Source!.Format);
+            return;
+        }
+
+        var error = Assert.Throws<TwinConfigurationException>(() => TwinDocumentLoader.Load(json, "test.json"));
+        Assert.Contains("нужен целочисленный формат", error.Message);
+    }
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData("a b")]
+    [InlineData("a+#")]
+    [InlineData("1st")]
+    [InlineData("a.b")]
+    public void AddParameter_RejectsIdUnsafeForTopicsFilesAndUrls(string id)
+    {
+        var model = TwinDocumentLoader.LoadFile(PumpMotorFile);
+        var definition = new ParameterDefinition("thermal", new ParameterDocument
+        {
+            Id = id, Min = 0, Max = 1, Measure = "absolute", Fixation = new FixationDocument { DeltaMin = 0.1 },
+        });
+
+        var error = Assert.Throws<TwinConfigurationException>(() => TwinDocumentLoader.AddParameter(model, definition));
+
+        Assert.Contains("некорректен", error.Message);
     }
 
     [Fact]

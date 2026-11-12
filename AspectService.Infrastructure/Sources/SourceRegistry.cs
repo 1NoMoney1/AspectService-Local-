@@ -38,6 +38,11 @@ public sealed class SourceRegistry
     /// <summary>Привязки к точкам данных одного протокола.</summary>
     public IReadOnlyList<SourceBinding> For(string protocol) => All.Where(b => b.Source.Protocol == protocol).ToList();
 
+    /// <summary>Другие параметры, привязанные к той же точке данных, что и <paramref name="binding"/>.</summary>
+    public IReadOnlyList<SourceBinding> SharingPoint(SourceBinding binding) =>
+        All.Where(other => (other.TwinId, other.ParameterId) != (binding.TwinId, binding.ParameterId) && SourceProtocols.SamePoint(binding, other))
+            .ToList();
+
     public bool TryFind(string twinId, string parameterId, out SourceBinding binding)
     {
         lock (_gate)

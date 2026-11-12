@@ -74,6 +74,7 @@ public sealed partial class TwinService : ITwinService
     private readonly TwinOwnership _ownership;
     private readonly TimeProvider _timeProvider;
     private readonly bool _historyStored;
+    private readonly TimeSpan _staleAfter;
     private readonly ConcurrentDictionary<string, object> _locks = new();
 
     public TwinService(
@@ -85,8 +86,10 @@ public sealed partial class TwinService : ITwinService
         IEnumerable<IDeviceAdapter> adapters,
         TwinOwnership ownership,
         TimeProvider timeProvider,
-        IOptions<HistoryOptions> history)
+        IOptions<HistoryOptions> history,
+        IOptions<TwinsOptions> twins)
     {
+        _staleAfter = twins.Value.StaleAfter;
         _repository = repository;
         _store = store;
         _settings = settings;
@@ -113,15 +116,21 @@ public sealed partial class TwinService : ITwinService
     /// <summary>Реплики подсистем, которые ведут другие узлы.</summary>
     public IReadOnlyList<string> ReplicaIds => _repository.GetAll().Where(m => !_ownership.Owns(m.Id)).Select(m => m.Id).ToList();
 
+    /// <summary>
+    /// Проверка актуальности данных на текущий момент (<see cref="TwinsOptions.StaleAfter"/>): параметр,
+    /// значение которого давно не обновлялось, оценивается как Unknown.
+    /// </summary>
+    private Freshness? Fresh => _staleAfter > TimeSpan.Zero ? new Freshness(_timeProvider.GetUtcNow(), _staleAfter) : null;
+
     public IReadOnlyList<TwinSummaryResponse> GetTwins() =>
-        OwnedModels.Select(model => Locked(model, TwinMapper.ToSummary)).ToList();
+        OwnedModels.Select(model => Locked(model, m => TwinMapper.ToSummary(m, Fresh))).ToList();
 
-    public TwinResponse GetTwin(string twinId) => Use(twinId, TwinMapper.ToTwin);
+    public TwinResponse GetTwin(string twinId) => Use(twinId, model => TwinMapper.ToTwin(model, Fresh));
 
-    public TwinQualityResponse GetQuality(string twinId) => Use(twinId, TwinMapper.ToQuality);
+    public TwinQualityResponse GetQuality(string twinId) => Use(twinId, model => TwinMapper.ToQuality(model, Fresh));
 
     public ParameterResponse GetParameter(string twinId, string parameterId) =>
-        Use(twinId, model => TwinMapper.ToParameter(model, FindParameter(model, parameterId)));
+        Use(twinId, model => TwinMapper.ToParameter(model, FindParameter(model, parameterId), Fresh));
 
     public async Task<HistoryResponse> GetHistoryAsync(
         string twinId,
@@ -182,18 +191,32 @@ public sealed partial class TwinService : ITwinService
 
     /// <summary>
     /// Добавляет к двойнику параметр, описанный в формате файла описания двойника, и сохраняет его:
-    /// параметр восстановится при перезапуске. Если параметр привязан к точке данных, адаптер протокола
-    /// начинает её опрос без перезапуска.
+    /// параметр восстановится при перезапуске. Если параметр привязан к точке данных, привязка сначала
+    /// проверяется (<see cref="CheckSourceAsync"/>), а затем адаптер протокола начинает её опрос без перезапуска.
     /// </summary>
-    public ParameterResponse AddParameter(string twinId, AddParameterRequest request) =>
-        Use(twinId, model =>
+    public async Task<ParameterResponse> AddParameterAsync(string twinId, AddParameterRequest request, CancellationToken cancellationToken)
+    {
+        var definition = new ParameterDefinition(request.AspectId!, request.Parameter!);
+        if (definition.Parameter.Source is { } document && string.IsNullOrWhiteSpace(definition.Parameter.Eval))
         {
-            var definition = new ParameterDefinition(request.AspectId!, request.Parameter!);
+            DataSource source = null!;
+            Validate(() =>
+            {
+                source = document.ToSource();
+                SourceProtocols.Validate(source, definition.Parameter.Type);
+            });
+            await CheckSourceAsync(Use(twinId, model => model.Id), source, cancellationToken);
+        }
+
+        return Use(twinId, model =>
+        {
             Parameter parameter = null!;
             Validate(() => parameter = TwinDocumentLoader.AddParameter(model, definition));
 
             try
             {
+                if (SourceRegistry.Of(model, parameter) is { } added)
+                    EnsureSingleWriter(added);
                 _added.SaveAdded(model.Id, definition);
             }
             catch
@@ -204,8 +227,9 @@ public sealed partial class TwinService : ITwinService
 
             if (SourceRegistry.Of(model, parameter) is { } binding)
                 _sources.Set(binding);
-            return TwinMapper.ToParameter(model, parameter);
+            return TwinMapper.ToParameter(model, parameter, Fresh);
         });
+    }
 
     /// <summary>
     /// Удаляет параметр, добавленный через API, вместе с его настройками и привязкой. Параметры из описания
@@ -236,27 +260,33 @@ public sealed partial class TwinService : ITwinService
 
     /// <summary>
     /// Привязывает первичный параметр к точке данных устройства (тегу) или снимает привязку (<paramref name="request"/> = null).
-    /// Привязка сохраняется в JSON; адаптер протокола перестраивает опрос или подписки без перезапуска.
+    /// Привязка проверяется (<see cref="CheckSourceAsync"/>) и сохраняется в JSON; адаптер протокола
+    /// перестраивает опрос или подписки без перезапуска.
     /// </summary>
-    public ParameterResponse SetSource(string twinId, string parameterId, SourceRequest? request) =>
-        Use(twinId, model =>
+    public async Task<ParameterResponse> SetSourceAsync(string twinId, string parameterId, SourceRequest? request, CancellationToken cancellationToken)
+    {
+        DataSource? source = null;
+        if (request is not null)
         {
-            var parameter = FindParameter(model, parameterId);
-            if (parameter.Kind != ParameterKind.Primary)
-                throw new TwinValidationException(
-                    $"Параметр «{parameterId}» вторичный: его значение вычисляет оператор Eval, к устройству он не привязывается.");
+            var type = Use(twinId, model => PrimaryParameter(model, parameterId).Core.Type);
+            Validate(() =>
+            {
+                source = new DataSource(request.Protocol!, request.Address!, request.Device, request.Access, request.Format, request.Scale ?? 1);
+                SourceProtocols.Validate(source, type);
+            });
+            await CheckSourceAsync(twinId, source!, cancellationToken);
+        }
 
-            DataSource? source = null;
-            if (request is not null)
-                Validate(() =>
-                {
-                    source = new DataSource(request.Protocol!, request.Address!, request.Device, request.Access);
-                    SourceProtocols.Validate(source);
-                });
-
+        return Use(twinId, model =>
+        {
+            var parameter = PrimaryParameter(model, parameterId);
             var previous = parameter.Source;
             if (previous != source)
             {
+                var aspect = model.Parametric.Aspects.First(a => a.Parameters.Contains(parameter));
+                if (source is not null)
+                    EnsureSingleWriter(new SourceBinding(model.Id, aspect.Id, parameterId, source));
+
                 model.Parametric.SetSource(parameterId, source);
                 try
                 {
@@ -274,8 +304,51 @@ public sealed partial class TwinService : ITwinService
                     _sources.Remove(model.Id, parameterId);
             }
 
-            return TwinMapper.ToParameter(model, parameter);
+            return TwinMapper.ToParameter(model, parameter, Fresh);
         });
+    }
+
+    /// <summary>
+    /// Проверяет, что точка данных достижима: есть драйвер её протокола, подключение настроено и, если устройство
+    /// на связи, оно отдаёт эту точку. Выполняется до изменения модели и без её блокировки: проверка обращается к устройству.
+    /// </summary>
+    private async Task CheckSourceAsync(string twinId, DataSource source, CancellationToken cancellationToken)
+    {
+        var adapter = _adapters.FirstOrDefault(a => a.Serves(source))
+            ?? throw new TwinValidationException(
+                $"В этом процессе нет драйвера протокола «{source.Protocol}»: значения из точки данных {source} не поступят.");
+        try
+        {
+            await adapter.CheckAsync(twinId, source, cancellationToken);
+        }
+        catch (DataSourceException ex)
+        {
+            throw new TwinValidationException(ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// У точки данных, принимающей команды, один параметр. Иначе команду можно было бы передать через другой
+    /// параметр с более широкой областью определения, в обход ограничений параметра-уставки.
+    /// </summary>
+    private void EnsureSingleWriter(SourceBinding binding)
+    {
+        var sharing = _sources.SharingPoint(binding);
+        var conflict = binding.Source.Writable ? sharing.FirstOrDefault() : sharing.FirstOrDefault(b => b.Source.Writable);
+        if (conflict is not null)
+            throw new TwinValidationException(
+                $"Точка данных {binding.Source} уже привязана к параметру «{conflict.TwinId}/{conflict.ParameterId}» ({conflict.Source}): "
+                + "у точки с доступом на запись может быть только один параметр.");
+    }
+
+    private static Parameter PrimaryParameter(ComplexModel model, string parameterId)
+    {
+        var parameter = FindParameter(model, parameterId);
+        return parameter.Kind == ParameterKind.Primary
+            ? parameter
+            : throw new TwinValidationException(
+                $"Параметр «{parameterId}» вторичный: его значение вычисляет оператор Eval, к устройству он не привязывается.");
+    }
 
     /// <summary>
     /// Передаёт устройству новое значение параметра (уставку): обратная информационная связь модель → объект.
@@ -301,6 +374,13 @@ public sealed partial class TwinService : ITwinService
                     value, parameterId, parameter.Core.Type, parameter.Core.Min, parameter.Core.Max));
 
             var aspect = model.Parametric.Aspects.First(a => a.Parameters.Contains(parameter));
+
+            // Привязки из описаний двойников при загрузке не сверяются между собой, поэтому проверка повторяется здесь.
+            if (_sources.SharingPoint(new SourceBinding(model.Id, aspect.Id, parameterId, source)).FirstOrDefault() is { } other)
+                throw new TwinValidationException(
+                    $"Точка данных параметра «{parameterId}» ({source}) привязана и к параметру «{other.TwinId}/{other.ParameterId}»: "
+                    + "команда отклонена, у точки с доступом на запись должен быть один параметр.");
+
             return new DeviceCommand(model.Id, aspect.Id, parameterId, source, value);
         });
 
@@ -399,7 +479,7 @@ public sealed partial class TwinService : ITwinService
             .ToList());
 
     /// <summary>Общая оценка своего двойника.</summary>
-    public QualityStatus GetStatus(string twinId) => Use(twinId, model => model.Evaluate().Status);
+    public QualityStatus GetStatus(string twinId) => Use(twinId, model => model.Evaluate(Fresh).Status);
 
     /// <summary>Срабатывание таймера фиксации для всех двойников.</summary>
     public void Tick(DateTimeOffset now)
@@ -452,7 +532,7 @@ public sealed partial class TwinService : ITwinService
                 SettingsChanged?.Invoke(model.Id, parameterId, updated);
             }
 
-            return TwinMapper.ToParameter(model, parameter);
+            return TwinMapper.ToParameter(model, parameter, Fresh);
         });
 
     private T Use<T>(string twinId, Func<ComplexModel, T> action)
@@ -521,17 +601,11 @@ public sealed partial class TwinService : ITwinService
     Task<ParameterResponse> ITwinService.RemoveCriterionAsync(string twinId, string parameterId, CancellationToken cancellationToken) =>
         Task.FromResult(RemoveCriterion(twinId, parameterId));
 
-    Task<ParameterResponse> ITwinService.AddParameterAsync(string twinId, AddParameterRequest request, CancellationToken cancellationToken) =>
-        Task.FromResult(AddParameter(twinId, request));
-
     Task ITwinService.RemoveParameterAsync(string twinId, string parameterId, CancellationToken cancellationToken)
     {
         RemoveParameter(twinId, parameterId);
         return Task.CompletedTask;
     }
-
-    Task<ParameterResponse> ITwinService.SetSourceAsync(string twinId, string parameterId, SourceRequest? request, CancellationToken cancellationToken) =>
-        Task.FromResult(SetSource(twinId, parameterId, request));
 
     [GeneratedRegex(@"\s*\(Parameter '[^']*'\)$")]
     private static partial Regex ParameterSuffix();

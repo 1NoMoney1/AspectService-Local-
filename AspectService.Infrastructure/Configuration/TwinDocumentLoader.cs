@@ -213,7 +213,7 @@ public static class TwinDocumentLoader
             return Parameter.Primary(core, measure, fixation);
 
         if (string.IsNullOrWhiteSpace(document.Eval))
-            return Parameter.Primary(core, measure, fixation, document.Source is { } source ? BuildSource(source) : null);
+            return Parameter.Primary(core, measure, fixation, document.Source is { } source ? BuildSource(source, core.Type) : null);
 
         if (document.Source is not null)
             throw new ArgumentException("параметр с формулой Eval вычисляется, а не измеряется: источник (source) ему не задаётся.");
@@ -229,13 +229,16 @@ public static class TwinDocumentLoader
             new EvalCoupling(formula.Inputs(subsystemIds), values => formula.Evaluate(values, subsystemIds), formula.Text));
     }
 
-    /// <summary>Привязка к точке данных: протокол должен поддерживаться, а адрес - соответствовать его схеме.</summary>
-    private static DataSource BuildSource(SourceDocument document)
+    /// <summary>
+    /// Привязка к точке данных: протокол должен поддерживаться, адрес и формат - соответствовать его схеме,
+    /// а формат - подходить типу параметра.
+    /// </summary>
+    private static DataSource BuildSource(SourceDocument document, ParameterType type)
     {
         var source = document.ToSource();
         try
         {
-            SourceProtocols.Validate(source);
+            SourceProtocols.Validate(source, type);
         }
         catch (ArgumentException ex)
         {

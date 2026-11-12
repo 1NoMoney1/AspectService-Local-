@@ -23,15 +23,22 @@ public sealed record CriterionRequest(
 /// <param name="Protocol">Драйвер протокола: mqtt или modbus.</param>
 /// <param name="Address">
 /// Адрес в схеме адресации протокола: для modbus - номер первого из двух holding-регистров со значением float32
-/// (например, "8"), для mqtt - топик (например, "aspect/devices/pump-01/mechanical/speed").
+/// или другого формата (например, "8"), для mqtt - топик (например, "aspect/devices/pump-01/mechanical/speed").
 /// </param>
 /// <param name="Device">Подключение: для modbus - устройство из настроек Modbus:Devices; по умолчанию - двойник.</param>
 /// <param name="Access">Read - только чтение, ReadWrite - модель может передавать устройству новое значение.</param>
+/// <param name="Format">
+/// Представление значения в точке данных. Для modbus: float32 (по умолчанию, два регистра), int16, uint16
+/// (один регистр), int32, uint32 (два регистра). Для mqtt не задаётся.
+/// </param>
+/// <param name="Scale">Масштаб: значение параметра = значение точки данных × масштаб; по умолчанию 1.</param>
 public sealed record SourceRequest(
     [Required] string? Protocol,
     [Required] string? Address,
     string? Device = null,
-    DataAccess Access = DataAccess.Read);
+    DataAccess Access = DataAccess.Read,
+    string? Format = null,
+    double? Scale = null);
 
 /// <summary>Новое значение для точки данных устройства (уставка, команда).</summary>
 /// <param name="Value">Значение в единицах параметра; должно входить в его область определения.</param>

@@ -190,8 +190,12 @@ const json = (method, body) => ({ method, headers: { "Content-Type": "applicatio
 
 function sourceText(src) {
   if (!src) return "не привязан к устройству";
-  const where = src.protocol === "modbus" ? `регистры ${src.address}-${Number(src.address) + 1}` : `топик ${src.address}`;
-  return `${src.protocol}${src.device ? " · " + src.device : ""} · ${where}`;
+  const single = src.format === "int16" || src.format === "uint16";
+  const where = src.protocol !== "modbus" ? `топик ${src.address}`
+    : single ? `регистр ${src.address}` : `регистры ${src.address}-${Number(src.address) + 1}`;
+  const format = src.protocol === "modbus" ? ` · ${src.format || "float32"}` : "";
+  const scale = src.scale != null && src.scale !== 1 ? ` · ×${src.scale}` : "";
+  return `${src.protocol}${src.device ? " · " + src.device : ""} · ${where}${format}${scale}`;
 }
 
 function message(text, ok) {
@@ -215,7 +219,7 @@ function renderLinks(twin) {
   const primary = twin.aspects.flatMap((a) => a.parameters.filter((p) => p.kind === "Primary").map((p) => ({ a, p })));
   el("links").innerHTML = primary.length ? `
     <table>
-      <tr><th>Параметр</th><th>Протокол</th><th>Подключение</th><th>Адрес</th><th>Доступ</th><th>Команда устройству</th><th></th></tr>
+      <tr><th>Параметр</th><th>Протокол</th><th>Подключение</th><th>Адрес</th><th>Формат</th><th>Доступ</th><th>Команда устройству</th><th></th></tr>
       ${primary.map(({ p }) => {
         const s = p.coupling.source, dim = p.core.dimension ? " " + esc(p.core.dimension) : "";
         const command = s && s.access === "ReadWrite"
@@ -227,6 +231,7 @@ function renderLinks(twin) {
           <td>${s ? esc(s.protocol) : '<span class="muted">не привязан</span>'}</td>
           <td>${s ? esc(s.device || twin.id) : ""}</td>
           <td>${s ? `<code>${esc(s.address)}</code>` : ""}</td>
+          <td>${s && s.protocol === "modbus" ? esc(s.format || "float32") + (s.scale !== 1 ? ` ×${s.scale}` : "") : ""}</td>
           <td>${s ? ACCESS_NAMES[s.access] : ""}</td>
           <td>${command}</td>
           <td><button data-remove="${esc(p.id)}" title="Удалить параметр (только добавленный через API)">Удалить</button></td>
@@ -251,6 +256,16 @@ function renderLinks(twin) {
 }
 
 const field = (label, html) => `<label>${label}${html}</label>`;
+const FORMATS = [["", "float32 (по умолчанию)"], ["int16", "int16"], ["uint16", "uint16"], ["int32", "int32"], ["uint32", "uint32"]];
+// Формат задаётся только для Modbus; пустой масштаб - 1.
+const sourceBody = (form) => ({
+  protocol: form.protocol.value,
+  address: form.address.value,
+  device: form.protocol.value === "modbus" ? form.device.value : null,
+  access: form.access.value,
+  format: form.protocol.value === "modbus" && form.format.value ? form.format.value : null,
+  scale: form.scale.value === "" ? null : Number(form.scale.value),
+});
 const options = (items, selected) => items.map(([v, t]) => `<option value="${esc(v)}"${v === selected ? " selected" : ""}>${esc(t)}</option>`).join("");
 
 function renderRebindForm(twin, base, primary) {
@@ -262,6 +277,8 @@ function renderRebindForm(twin, base, primary) {
     field("Протокол", `<select name="protocol">${options([["modbus", "modbus"], ["mqtt", "mqtt"]], first.protocol)}</select>`),
     field("Подключение (для modbus)", `<input name="device" value="${esc(first.device || twin.id)}">`),
     field("Адрес: регистр или топик", `<input name="address" value="${esc(first.address || "")}" required>`),
+    field("Формат (для modbus)", `<select name="format">${options(FORMATS, first.format || "")}</select>`),
+    field("Масштаб", `<input name="scale" type="number" step="any" value="${first.scale ?? 1}">`),
     field("Доступ", `<select name="access">${options([["Read", "чтение"], ["ReadWrite", "чтение и запись"]], first.access)}</select>`),
     `<label>&nbsp;<span class="row"><button type="submit">Привязать</button><button type="button" id="unbind">Снять привязку</button></span></label>`,
   ].join("");
@@ -269,10 +286,11 @@ function renderRebindForm(twin, base, primary) {
   form.id.onchange = () => {
     const s = primary.find((p) => p.id === form.id.value).coupling.source || {};
     form.protocol.value = s.protocol || "modbus"; form.device.value = s.device || twin.id; form.address.value = s.address || ""; form.access.value = s.access || "Read";
+    form.format.value = s.format || ""; form.scale.value = s.scale ?? 1;
   };
   form.onsubmit = (e) => {
     e.preventDefault();
-    const body = { protocol: form.protocol.value, address: form.address.value, device: form.protocol.value === "modbus" ? form.device.value : null, access: form.access.value };
+    const body = sourceBody(form);
     act(() => api(`${base}/${encodeURIComponent(form.id.value)}/source`, json("PUT", body)), `Параметр ${form.id.value} привязан: ${sourceText(body)}.`);
   };
   el("unbind").onclick = () =>
@@ -302,6 +320,8 @@ function renderAddForm(twin, base) {
     field("Протокол", `<select name="protocol">${options([["modbus", "modbus"], ["mqtt", "mqtt"]], modbus ? "modbus" : "mqtt")}</select>`),
     field("Подключение (для modbus)", `<input name="device" value="${esc(twin.id)}">`),
     field("Адрес: регистр или топик", `<input name="address" value="${esc(address)}" required>`),
+    field("Формат (для modbus)", `<select name="format">${options(FORMATS, "")}</select>`),
+    field("Масштаб", `<input name="scale" type="number" step="any" value="1">`),
     field("Доступ", `<select name="access">${options([["Read", "чтение"], ["ReadWrite", "чтение и запись"]], "Read")}</select>`),
     `<label>&nbsp;<button type="submit">Добавить параметр</button></label>`,
   ].join("");
@@ -309,7 +329,6 @@ function renderAddForm(twin, base) {
   form.onsubmit = (e) => {
     e.preventDefault();
     const num = (n) => form[n].value === "" ? null : Number(form[n].value);
-    const protocol = form.protocol.value;
     const body = {
       aspectId: form.aspectId.value,
       parameter: {
@@ -317,7 +336,7 @@ function renderAddForm(twin, base) {
         min: num("min"), max: num("max"), expert: num("expert"), measure: form.measure.value,
         fixation: { interval: "00:00:10", deltaMin: num("deltaMin") },
         quality: num("warning") == null || num("critical") == null ? null : { warning: num("warning"), critical: num("critical"), direction: form.direction.value },
-        source: { protocol, device: protocol === "modbus" ? form.device.value : null, address: form.address.value, access: form.access.value },
+        source: sourceBody(form),
       },
     };
     act(() => api(base, json("POST", body)), `Параметр ${body.parameter.id} добавлен и привязан: ${sourceText(body.parameter.source)}.`);
