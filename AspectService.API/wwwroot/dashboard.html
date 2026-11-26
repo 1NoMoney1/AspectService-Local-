@@ -50,6 +50,7 @@
   .legend i { display: inline-block; width: 14px; height: 10px; border: 1px solid var(--line); vertical-align: middle; margin-right: 4px; }
   .error { color: var(--critical); font-weight: 600; }
   .chart .source { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+  .chart .source, #links td:nth-child(3) { overflow-wrap: anywhere; }
   table { border-collapse: collapse; width: 100%; font-size: 13px; }
   th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
   th { color: var(--muted); font-weight: 600; }
@@ -219,7 +220,7 @@ function renderLinks(twin) {
   const primary = twin.aspects.flatMap((a) => a.parameters.filter((p) => p.kind === "Primary").map((p) => ({ a, p })));
   el("links").innerHTML = primary.length ? `
     <table>
-      <tr><th>Параметр</th><th>Протокол</th><th>Подключение</th><th>Адрес</th><th>Формат</th><th>Доступ</th><th>Команда устройству</th><th></th></tr>
+      <tr><th>Параметр</th><th>Протокол</th><th>Устройство / DID</th><th>Адрес</th><th>Формат</th><th>Доступ</th><th>Команда устройству</th><th></th></tr>
       ${primary.map(({ p }) => {
         const s = p.coupling.source, dim = p.core.dimension ? " " + esc(p.core.dimension) : "";
         const command = s && s.access === "ReadWrite"
@@ -275,7 +276,7 @@ function renderRebindForm(twin, base, primary) {
   el("rebind-form").innerHTML = [
     field("Параметр", `<select name="id">${options(primary.map((p) => [p.id, `${p.id} (${sourceText(p.coupling.source)})`]))}</select>`),
     field("Протокол", `<select name="protocol">${options([["modbus", "modbus"], ["mqtt", "mqtt"]], first.protocol)}</select>`),
-    field("Подключение (для modbus)", `<input name="device" value="${esc(first.device || twin.id)}">`),
+    field("DID или имя подключения Modbus", `<input name="device" value="${esc(first.device || twin.id)}">`),
     field("Адрес: регистр или топик", `<input name="address" value="${esc(first.address || "")}" required>`),
     field("Формат (для modbus)", `<select name="format">${options(FORMATS, first.format || "")}</select>`),
     field("Масштаб", `<input name="scale" type="number" step="any" value="${first.scale ?? 1}">`),
@@ -302,7 +303,7 @@ function renderAddForm(twin, base) {
   el("add").hidden = !hasDevice;
   if (!hasDevice) return;
   // Пример - датчик температуры подшипника: он есть у контроллера двигателя, но не описан в двойнике.
-  const modbus = twin.aspects.some((a) => a.parameters.some((p) => p.coupling.source?.protocol === "modbus"));
+  const modbus = twin.aspects.flatMap((a) => a.parameters).find((p) => p.coupling.source?.protocol === "modbus")?.coupling.source;
   const address = modbus ? "14" : `aspect/devices/${twin.id}/thermal/bearing_temperature`;
   el("add-form").innerHTML = [
     field("Аспект", `<select name="aspectId">${options(twin.aspects.map((a) => [a.id, a.name]), "thermal")}</select>`),
@@ -318,7 +319,7 @@ function renderAddForm(twin, base) {
     field("Направление", `<select name="direction">${options([["Both", "в обе стороны"], ["Upper", "только превышение"], ["Lower", "только занижение"]], "Upper")}</select>`),
     field("Δ<sub>min</sub> фиксации", `<input name="deltaMin" type="number" step="any" value="0.5">`),
     field("Протокол", `<select name="protocol">${options([["modbus", "modbus"], ["mqtt", "mqtt"]], modbus ? "modbus" : "mqtt")}</select>`),
-    field("Подключение (для modbus)", `<input name="device" value="${esc(twin.id)}">`),
+    field("DID или имя подключения Modbus", `<input name="device" value="${esc(modbus?.device || twin.id)}">`),
     field("Адрес: регистр или топик", `<input name="address" value="${esc(address)}" required>`),
     field("Формат (для modbus)", `<select name="format">${options(FORMATS, "")}</select>`),
     field("Масштаб", `<input name="scale" type="number" step="any" value="1">`),

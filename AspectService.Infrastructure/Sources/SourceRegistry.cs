@@ -1,3 +1,4 @@
+using AspectService.Infrastructure.Modbus;
 using AspectService.Domain.Model;
 using AspectService.Domain.Model.Coupling;
 
@@ -16,7 +17,7 @@ public sealed record SourceBinding(string TwinId, string AspectId, string Parame
 /// через REST API. Монолит и узел двойников заполняют таблицу по своим двойникам; шлюз сбора
 /// распределённой системы получает её от узлов двойников через брокер.
 /// </summary>
-public sealed class SourceRegistry
+public sealed class SourceRegistry(ModbusDeviceDirectory? devices = null)
 {
     private readonly object _gate = new();
     private Dictionary<(string TwinId, string ParameterId), SourceBinding> _bindings = new();
@@ -40,7 +41,7 @@ public sealed class SourceRegistry
 
     /// <summary>Другие параметры, привязанные к той же точке данных, что и <paramref name="binding"/>.</summary>
     public IReadOnlyList<SourceBinding> SharingPoint(SourceBinding binding) =>
-        All.Where(other => (other.TwinId, other.ParameterId) != (binding.TwinId, binding.ParameterId) && SourceProtocols.SamePoint(binding, other))
+        All.Where(other => (other.TwinId, other.ParameterId) != (binding.TwinId, binding.ParameterId) && SourceProtocols.SamePoint(binding, other, devices))
             .ToList();
 
     public bool TryFind(string twinId, string parameterId, out SourceBinding binding)
@@ -85,9 +86,9 @@ public sealed class SourceRegistry
             : null;
 
     /// <summary>Таблица привязок первичных параметров заданных двойников.</summary>
-    public static SourceRegistry FromModels(IEnumerable<ComplexModel> models)
+    public static SourceRegistry FromModels(IEnumerable<ComplexModel> models, ModbusDeviceDirectory? devices = null)
     {
-        var registry = new SourceRegistry();
+        var registry = new SourceRegistry(devices);
         foreach (var model in models)
         {
             foreach (var parameter in model.Parametric.Parameters)

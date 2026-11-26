@@ -76,14 +76,14 @@ public static class SourceProtocols
     /// Ведут ли две привязки к одной точке данных: тот же топик MQTT или пересекающиеся регистры
     /// одного устройства Modbus.
     /// </summary>
-    public static bool SamePoint(SourceBinding left, SourceBinding right)
+    public static bool SamePoint(SourceBinding left, SourceBinding right, ModbusDeviceDirectory? devices = null)
     {
         if (left.Source.Protocol != right.Source.Protocol)
             return false;
         if (left.Source.Protocol != Modbus)
             return left.Source.Address == right.Source.Address;
 
-        return left.Device == right.Device
+        return (devices?.Find(left.Device)?.DeviceId ?? left.Device) == (devices?.Find(right.Device)?.DeviceId ?? right.Device)
             && ModbusProtocol.TryParsePoint(left.Source.Address, left.Source.Format, out var a, out var aFormat)
             && ModbusProtocol.TryParsePoint(right.Source.Address, right.Source.Format, out var b, out var bFormat)
             && a < b + ModbusProtocol.RegisterCount(bFormat)

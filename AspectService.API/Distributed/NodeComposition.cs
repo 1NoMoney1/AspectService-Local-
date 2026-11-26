@@ -89,6 +89,8 @@ public static class NodeComposition
         app.MapGet("/health", () => Results.Ok(new { node = node.NodeId, role = node.Role.ToString() }))
             .ExcludeFromDescription();
 
+        if (role is NodeRole.Monolith or NodeRole.ModbusGateway)
+            app.MapModbusPoint();
         if (role.HasTwinApi())
             app.MapControllers();
         if (role == NodeRole.History)

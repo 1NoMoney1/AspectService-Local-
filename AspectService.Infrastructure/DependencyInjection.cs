@@ -49,6 +49,7 @@ public static class DependencyInjection
         services.Configure<SimulatorOptions>(configuration.GetSection(SimulatorOptions.Section));
         services.Configure<TwinsOptions>(configuration.GetSection(TwinsOptions.Section));
         services.Configure<HistoryOptions>(configuration.GetSection(HistoryOptions.Section));
+        services.AddSingleton<ModbusDeviceDirectory>();
         services.Configure<ModbusOptions>(configuration.GetSection(ModbusOptions.Section));
         services.Configure<ModbusSimulatorOptions>(configuration.GetSection(ModbusSimulatorOptions.Section));
         services.TryAddSingleton(TimeProvider.System);
@@ -98,7 +99,8 @@ public static class DependencyInjection
         services.AddSingleton(provider =>
         {
             var ownership = provider.GetRequiredService<TwinOwnership>();
-            return SourceRegistry.FromModels(provider.GetRequiredService<ITwinRepository>().GetAll().Where(m => ownership.Owns(m.Id)));
+            return SourceRegistry.FromModels(provider.GetRequiredService<ITwinRepository>().GetAll().Where(m => ownership.Owns(m.Id)),
+                provider.GetRequiredService<ModbusDeviceDirectory>());
         });
 
         return services;
