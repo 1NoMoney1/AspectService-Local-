@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using AspectService.API.Contracts;
+using AspectService.API.Distributed;
 using AspectService.Domain.Model.Qualimetry;
 using AspectService.Infrastructure.Distributed;
 using AspectService.Infrastructure.Simulation;
@@ -69,7 +70,7 @@ public class DistributedApiTests
     public async Task ParameterAddedOnTwinNode_IsPolledByEdgeGateway()
     {
         await using var cluster = Cluster.Start();
-        await cluster.WaitForAsync<ParameterResponse>("/api/twins/pump-02/parameters/speed", p => p.Coupling.Measured is not null, "данные pump-02");
+        var speed = await cluster.WaitForAsync<ParameterResponse>("/api/twins/pump-02/parameters/speed", p => p.Coupling.Measured is not null, "данные pump-02");
 
         // Узел двойника публикует новую привязку, и шлюз сбора начинает опрашивать регистр без перезапуска.
         var response = await cluster.Client().PostAsJsonAsync("/api/twins/pump-02/parameters", SourcesAndCommandsApiTests.BearingTemperature, ApiFactory.Json);
@@ -78,6 +79,12 @@ public class DistributedApiTests
         var bearing = await cluster.WaitForAsync<ParameterResponse>(
             "/api/twins/pump-02/parameters/bearing_temperature", p => p.Coupling.Measured is not null, "температура подшипника через шлюз сбора");
         Assert.InRange(bearing.Coupling.Measured!.Value, 50, 60);
+
+        using var edge = cluster.Client("modbus-gateway");
+        var point = await edge.GetFromJsonAsync<ModbusPointEndpoint.ModbusPoint>(
+            $"/api/modbus/point?did={speed.Coupling.Source!.Device}&tag=bearing_temperature");
+        Assert.NotNull(point);
+        Assert.Equal((14, 15), ((int)point.FirstRegister, point.LastRegister));
     }
 
     [Fact]

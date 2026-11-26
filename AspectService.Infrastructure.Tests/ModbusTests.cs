@@ -17,6 +17,24 @@ public class ModbusTests
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
 
     [Theory]
+    [InlineData("pump-02")]
+    [InlineData("did:example:")]
+    [InlineData("did:example:pump-02#speed")]
+    public void Directory_RejectsMalformedDeviceDid(string did)
+    {
+        var device = new ModbusDeviceOptions { DeviceId = "pump-02", Did = did };
+        Assert.Throws<ArgumentException>(() => new ModbusDeviceDirectory(Options.Create(new ModbusOptions { Devices = [device] })));
+    }
+
+    [Fact]
+    public void Directory_RejectsTwoConnectionsWithTheSameDid()
+    {
+        var first = new ModbusDeviceOptions { DeviceId = "first", Did = "did:example:pump" };
+        var second = new ModbusDeviceOptions { DeviceId = "second", Did = first.Did };
+        Assert.Throws<ArgumentException>(() => new ModbusDeviceDirectory(Options.Create(new ModbusOptions { Devices = [first, second] })));
+    }
+
+    [Theory]
     [InlineData(380.25f)]
     [InlineData(-40f)]
     [InlineData(0f)]
@@ -211,7 +229,7 @@ public class ModbusTests
         Assert.All(bindings, b =>
         {
             Assert.Equal(SourceProtocols.Modbus, b.Source.Protocol);
-            Assert.Equal("pump-02", b.Device);
+            Assert.Equal("did:key:z6MkwCVD2XuVMMuDRXaqQL94ZHLZUh1HU6ksZbSMSGFTkq4X", b.Device);
             Assert.Equal(PumpMotorRegisterMap.Addresses[b.ParameterId].ToString(), b.Source.Address);
             Assert.Equal(PumpMotorRegisterMap.Writable.Contains(b.ParameterId), b.Source.Writable);
         });
@@ -392,20 +410,21 @@ public class ModbusTests
 
     /// <summary>Адаптер с привязками из описания pump-02 и подключением к серверу на заданном порту.</summary>
     private static ModbusDeviceAdapter Adapter(int port, SourceRegistry? sources = null) => new(
-        Options.Create(new ModbusOptions
+        new ModbusDeviceDirectory(Options.Create(new ModbusOptions
         {
             Devices =
             [
                 new ModbusDeviceOptions
                 {
                     DeviceId = "pump-02",
+                    Did = "did:key:z6MkwCVD2XuVMMuDRXaqQL94ZHLZUh1HU6ksZbSMSGFTkq4X",
                     Port = port,
                     PollInterval = TimeSpan.FromMilliseconds(50),
                     Timeout = TimeSpan.FromMilliseconds(500),
                     ReconnectDelay = TimeSpan.FromMilliseconds(100),
                 },
             ],
-        }),
+        })),
         sources ?? SourceRegistry.FromModels([TwinDocumentLoader.LoadFile(Path.Combine(TwinsDirectory, "pump-02.json"))]),
         TimeProvider.System,
         NullLogger<ModbusDeviceAdapter>.Instance);

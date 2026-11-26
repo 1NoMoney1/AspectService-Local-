@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using AspectService.API.Distributed;
 using AspectService.API.Contracts;
 using AspectService.Domain.Model.Coupling;
 using AspectService.Domain.Model.Qualimetry;
@@ -41,10 +42,32 @@ public class SourcesAndCommandsApiTests
         var voltage = await api.GetAsync<ParameterResponse>("/api/twins/pump-01/parameters/voltage");
         var power = await api.GetAsync<ParameterResponse>("/api/twins/pump-01/parameters/active_power");
 
-        Assert.Equal(new SourceResponse("modbus", "8", "pump-02", DataAccess.Read), speed.Coupling.Source);
+        Assert.Equal(new SourceResponse("modbus", "8", "did:key:z6MkwCVD2XuVMMuDRXaqQL94ZHLZUh1HU6ksZbSMSGFTkq4X", DataAccess.Read), speed.Coupling.Source);
         Assert.Equal(DataAccess.ReadWrite, setpoint.Coupling.Source!.Access);
         Assert.Equal(new SourceResponse("mqtt", "aspect/devices/pump-01/electrical/voltage", null, DataAccess.Read), voltage.Coupling.Source);
         Assert.Null(power.Coupling.Source);
+    }
+
+    [Fact]
+    public async Task LookupByDid_UsesCurrentBindingAndDeviceRoute()
+    {
+        await using var api = new ApiFactory();
+        var parameter = await api.GetAsync<ParameterResponse>("/api/twins/pump-02/parameters/speed");
+        var did = parameter.Coupling.Source!.Device;
+        var path = $"/api/modbus/point?did={did}&tag=";
+        var speed = await api.GetAsync<ModbusPointEndpoint.ModbusPoint>(path + "speed");
+        Assert.Equal((did, "speed", 8, 9, "Read"), (speed.Did, speed.Tag, (int)speed.FirstRegister, speed.LastRegister, speed.Access));
+        Assert.Equal((1, "float32", 1.0), ((int)speed.UnitId, speed.Format, speed.Scale));
+        Assert.Equal(HttpStatusCode.NotFound, (await api.CreateClient().GetAsync(path + "bearing_temperature")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await api.CreateClient().GetAsync("/api/modbus/point?did=did:example:unknown&tag=speed")).StatusCode);
+
+        // Дополнительный тег задан старым именем подключения и доступен по DID сразу после добавления.
+        var created = await api.CreateClient().PostAsJsonAsync("/api/twins/pump-02/parameters", BearingTemperature, ApiFactory.Json);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var bearing = await api.GetAsync<ModbusPointEndpoint.ModbusPoint>(path + "bearing_temperature");
+        Assert.Equal((14, 15), ((int)bearing.FirstRegister, bearing.LastRegister));
+        Assert.Equal(HttpStatusCode.NoContent, (await api.CreateClient().DeleteAsync("/api/twins/pump-02/parameters/bearing_temperature")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await api.CreateClient().GetAsync(path + "bearing_temperature")).StatusCode);
     }
 
     [Theory]

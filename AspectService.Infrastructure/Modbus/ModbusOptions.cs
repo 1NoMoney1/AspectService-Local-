@@ -18,6 +18,9 @@ public sealed class ModbusDeviceOptions
     /// <summary>Имя подключения: на него ссылается поле <c>device</c> в привязке параметра (по умолчанию - двойник).</summary>
     public string DeviceId { get; set; } = "";
 
+    /// <summary>Постоянный DID устройства. Старые привязки могут использовать DeviceId.</summary>
+    public string? Did { get; set; }
+
     public string Host { get; set; } = "127.0.0.1";
 
     public int Port { get; set; } = 502;

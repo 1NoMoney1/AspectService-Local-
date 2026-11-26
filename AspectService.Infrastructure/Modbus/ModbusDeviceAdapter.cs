@@ -5,7 +5,6 @@ using AspectService.Domain.Abstractions;
 using AspectService.Domain.Model.Coupling;
 using AspectService.Infrastructure.Sources;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace AspectService.Infrastructure.Modbus;
 
@@ -21,31 +20,21 @@ public sealed class ModbusDeviceAdapter : IDeviceAdapter
 {
     private const int BufferCapacity = 10_000;
 
-    private readonly ModbusOptions _options;
+    private readonly ModbusDeviceDirectory _devices;
     private readonly SourceRegistry _sources;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<ModbusDeviceAdapter> _logger;
     private readonly Dictionary<string, Channel<PendingWrite>> _writes;
     private readonly ConcurrentDictionary<string, bool> _reported = new();
 
-    public ModbusDeviceAdapter(IOptions<ModbusOptions> options, SourceRegistry sources, TimeProvider timeProvider, ILogger<ModbusDeviceAdapter> logger)
+    public ModbusDeviceAdapter(ModbusDeviceDirectory devices, SourceRegistry sources, TimeProvider timeProvider, ILogger<ModbusDeviceAdapter> logger)
     {
-        _options = options.Value;
+        _devices = devices;
         _sources = sources;
         _timeProvider = timeProvider;
         _logger = logger;
 
-        foreach (var device in _options.Devices)
-        {
-            if (string.IsNullOrWhiteSpace(device.DeviceId))
-                throw new ArgumentException("Modbus: у подключения не задан DeviceId.");
-        }
-
-        var duplicate = _options.Devices.GroupBy(d => d.DeviceId).FirstOrDefault(g => g.Count() > 1);
-        if (duplicate is not null)
-            throw new ArgumentException($"Modbus: подключение «{duplicate.Key}» задано дважды.");
-
-        _writes = _options.Devices.ToDictionary(d => d.DeviceId, _ => Channel.CreateUnbounded<PendingWrite>());
+        _writes = _devices.Devices.ToDictionary(d => d.DeviceId, _ => Channel.CreateUnbounded<PendingWrite>());
     }
 
     public string Protocol => "Modbus TCP";
@@ -60,7 +49,7 @@ public sealed class ModbusDeviceAdapter : IDeviceAdapter
     public async Task CheckAsync(string twinId, DataSource source, CancellationToken cancellationToken)
     {
         var deviceId = source.Device ?? twinId;
-        var device = _options.Devices.FirstOrDefault(d => d.DeviceId == deviceId)
+        var device = _devices.Find(deviceId)
             ?? throw new DataSourceException(
                 $"Подключение к устройству Modbus «{deviceId}» не настроено (Modbus:Devices): есть {Known()}.");
         if (!ModbusProtocol.TryParsePoint(source.Address, source.Format, out var address, out var format))
@@ -83,7 +72,7 @@ public sealed class ModbusDeviceAdapter : IDeviceAdapter
                 twinId, source, deviceId, ex.Message);
         }
 
-        string Known() => _options.Devices.Count == 0 ? "ни одного" : string.Join(", ", _options.Devices.Select(d => d.DeviceId));
+        string Known() => _devices.Devices.Count == 0 ? "ни одного" : string.Join(", ", _devices.Devices.Select(d => d.DeviceId));
     }
 
     private static string Registers(ushort address, ushort count) =>
@@ -99,12 +88,12 @@ public sealed class ModbusDeviceAdapter : IDeviceAdapter
 
         foreach (var device in _sources.For(SourceProtocols.Modbus).Select(b => b.Device).Distinct())
         {
-            if (!_writes.ContainsKey(device))
+            if (_devices.Find(device) is null)
                 _logger.LogWarning("Параметры привязаны к устройству Modbus «{Device}», но подключение к нему не настроено (Modbus:Devices)", device);
         }
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var polling = _options.Devices.Select(device => PollAsync(device, readings.Writer, stop.Token)).ToList();
+        var polling = _devices.Devices.Select(device => PollAsync(device, readings.Writer, stop.Token)).ToList();
         try
         {
             await foreach (var reading in readings.Reader.ReadAllAsync(cancellationToken))
@@ -124,8 +113,8 @@ public sealed class ModbusDeviceAdapter : IDeviceAdapter
     public async Task WriteAsync(DeviceCommand command, CancellationToken cancellationToken)
     {
         var device = command.Source.Device ?? command.TwinId;
-        var options = _options.Devices.FirstOrDefault(d => d.DeviceId == device);
-        if (options is null || !_writes.TryGetValue(device, out var queue))
+        var options = _devices.Find(device);
+        if (options is null || !_writes.TryGetValue(options.DeviceId, out var queue))
             throw new DeviceCommandException($"Подключение к устройству Modbus «{device}» не настроено (Modbus:Devices).");
         if (!ModbusProtocol.TryParsePoint(command.Source.Address, command.Source.Format, out var address, out var format))
             throw new DeviceCommandException($"Адрес «{command.Source.Address}» или формат «{command.Source.Format}» не подходит для Modbus.");
@@ -223,7 +212,7 @@ public sealed class ModbusDeviceAdapter : IDeviceAdapter
     private List<Point> Points(string deviceId)
     {
         var points = new List<Point>();
-        foreach (var binding in _sources.For(SourceProtocols.Modbus).Where(b => b.Device == deviceId))
+        foreach (var binding in _sources.For(SourceProtocols.Modbus).Where(b => _devices.Find(b.Device)?.DeviceId == deviceId))
         {
             if (ModbusProtocol.TryParsePoint(binding.Source.Address, binding.Source.Format, out var address, out var format))
                 points.Add(new Point(binding, address, format));

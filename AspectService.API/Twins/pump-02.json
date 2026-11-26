@@ -18,7 +18,7 @@
           "measure": "relative",
           "fixation": { "interval": "00:00:10", "deltaMin": 2 },
           "quality": { "warning": 5, "critical": 10 },
-          "source": { "protocol": "modbus", "device": "pump-02", "address": "0" }
+          "source": { "protocol": "modbus", "device": "did:key:z6MkwCVD2XuVMMuDRXaqQL94ZHLZUh1HU6ksZbSMSGFTkq4X", "address": "0" }
         },
         {
           "id": "current",
@@ -29,7 +29,7 @@
           "measure": "relative",
           "fixation": { "interval": "00:00:10", "deltaMin": 0.2 },
           "quality": { "warning": 10, "critical": 20 },
-          "source": { "protocol": "modbus", "device": "pump-02", "address": "2" }
+          "source": { "protocol": "modbus", "device": "did:key:z6MkwCVD2XuVMMuDRXaqQL94ZHLZUh1HU6ksZbSMSGFTkq4X", "address": "2" }
         },
         {
           "id": "power_factor",
@@ -40,7 +40,7 @@
           "measure": "absolute",
           "fixation": { "interval": "00:00:10", "deltaMin": 0.01 },
           "quality": { "warning": 0.05, "critical": 0.10 },
-          "source": { "protocol": "modbus", "device": "pump-02", "address": "4" }
+          "source": { "protocol": "modbus", "device": "did:key:z6MkwCVD2XuVMMuDRXaqQL94ZHLZUh1HU6ksZbSMSGFTkq4X", "address": "4" }
         },
         {
           "id": "active_power",
@@ -68,7 +68,7 @@
           "measure": "absolute",
           "fixation": { "interval": "00:00:10", "deltaMin": 0.5 },
           "quality": { "warning": 20, "critical": 40, "direction": "upper" },
-          "source": { "protocol": "modbus", "device": "pump-02", "address": "6" }
+          "source": { "protocol": "modbus", "device": "did:key:z6MkwCVD2XuVMMuDRXaqQL94ZHLZUh1HU6ksZbSMSGFTkq4X", "address": "6" }
         }
       ]
     },
@@ -85,7 +85,7 @@
           "measure": "relative",
           "fixation": { "interval": "00:00:10", "deltaMin": 5 },
           "quality": { "warning": 2, "critical": 5 },
-          "source": { "protocol": "modbus", "device": "pump-02", "address": "8" }
+          "source": { "protocol": "modbus", "device": "did:key:z6MkwCVD2XuVMMuDRXaqQL94ZHLZUh1HU6ksZbSMSGFTkq4X", "address": "8" }
         },
         {
           "id": "vibration",
@@ -96,7 +96,7 @@
           "measure": "absolute",
           "fixation": { "interval": "00:00:10", "deltaMin": 0.1 },
           "quality": { "warning": 1.0, "critical": 2.7, "direction": "upper" },
-          "source": { "protocol": "modbus", "device": "pump-02", "address": "10" }
+          "source": { "protocol": "modbus", "device": "did:key:z6MkwCVD2XuVMMuDRXaqQL94ZHLZUh1HU6ksZbSMSGFTkq4X", "address": "10" }
         },
         {
           "id": "speed_setpoint",
@@ -106,7 +106,7 @@
           "expert": 1460,
           "measure": "absolute",
           "fixation": { "interval": "00:00:10", "deltaMin": 1 },
-          "source": { "protocol": "modbus", "device": "pump-02", "address": "12", "access": "readWrite" }
+          "source": { "protocol": "modbus", "device": "did:key:z6MkwCVD2XuVMMuDRXaqQL94ZHLZUh1HU6ksZbSMSGFTkq4X", "address": "12", "access": "readWrite" }
         }
       ]
     }
